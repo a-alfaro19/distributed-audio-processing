@@ -90,7 +90,7 @@ $(BIN_DIR)/demo_matriz: pruebas/demo_matriz.c $(AUDIO_LIB)
 # ==========================================
 # Server / MPI Cluster Rules
 # ==========================================
-server: libs
+server: libs libaudio
 		@mkdir -p $(BIN_DIR)
 		@mkdir -p $(BUILD_DIR)/server
 		$(MAKE) -C $(SERVER_DIR)
@@ -104,8 +104,8 @@ run-server: server
 client: cliente
 
 # Compila el cliente TCP y el cifrado XOR.
-cliente: src/client/cliente.c src/client/cifrado.c include/client/cifrado.h
-	$(CC) $(CLIENT_CPPFLAGS) $(CLIENT_CFLAGS) src/client/cliente.c src/client/cifrado.c $(LDFLAGS) -o $@
+cliente: src/client/cliente.c src/crypto/cifrado.c include/crypto/cifrado.h
+	$(CC) $(CLIENT_CPPFLAGS) $(CLIENT_CFLAGS) src/client/cliente.c src/crypto/cifrado.c $(LDFLAGS) -o $@
 
 probar-fft: prueba_fft
 	./prueba_fft

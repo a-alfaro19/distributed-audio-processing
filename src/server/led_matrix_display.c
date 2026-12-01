@@ -7,9 +7,9 @@
 #include "led_matrix_display.h"
 
 #include <errno.h>
-#include <stdio.h>
 #include <time.h>
 #include <lib/libaudio.h>
+#include <common/logger.h>
 
 /**
  * @brief Sleeps for the specified duration in microseconds, retrying on EINTR.
@@ -97,7 +97,7 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
     audio_matrix *matrix = audio_matrix_open(NULL);
     if (!matrix)
     {
-        perror("[MatrixDisplay] Warning: LED matrix unavailable.");
+        log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "LED matrix unavailable");
         return;
     }
 
@@ -106,7 +106,7 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
     uint8_t decay = clamp_decay_u8(stats->decay_per_step);
     if (audio_matrix_set_timing(matrix, refresh_ms, decay) != 0)
     {
-        perror("[MatrixDisplay] Warning: failed to set matrix timing");
+        log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to set matrix timing");
     }
 
     // 3. Compute total PCM samples from audio payload size and format config.
@@ -151,10 +151,10 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
             // Stop immediately if the USB/matrix device was disconnected.
             if (errno == ENODEV)
             {
-                fprintf(stderr, "[MatrixDisplay] Device disconnected, stopping playback.\n");
+                log_msg(LOG_LEVEL_ERROR, "MatrixDisplay", "Device disconnected, stopping playback");
                 break;
             }
-            perror("[MatrixDisplay] Warning: failed to send frame levels");
+            log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to send frame levels");
         }
 
         if (step_us > 0)

@@ -3,8 +3,8 @@
 // ==========================================
 
 #include <mpi.h>
-#include <stdio.h>
 #include <unistd.h>
+#include <common/logger.h>
 #include "master.h"
 #include "worker.h"
 
@@ -16,27 +16,27 @@ int main(int argc, char **argv)
     // 1. Initialize MPI execution environment
     MPI_Init(&argc, &argv);
 
-    // 2. Retrieve the rank (ID) of the calling process
+    // Retrieve the rank (ID) of the calling process
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    // 3. Retrieve the total number of processes in the cluster
+    // Retrieve the total number of processes in the cluster
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
-    // 4. Retrieve the local host identifier
+    // Retrieve the local host identifier
     gethostname(hostname, sizeof(hostname));
 
-    // 5. Validate minimum cluster size requirement
+    // Validate minimum cluster size requirement
     if (size < 3)
     {
         if (rank == 0)
         {
-            fprintf(stderr, "[Error] The cluster requires at least 3 processes (current: %d).\n", size);
+            log_msg(LOG_LEVEL_ERROR, "Server", "The cluster requires at least 3 processes (current: %d)", size);
         }
         MPI_Finalize();
         return 1;
     }
 
-    // 6. Execute node-specific workload based on rank
+    // 2. Execute node-specific workload based on rank
     if (rank == 0)
     {
         // Master node execution flow
@@ -48,7 +48,7 @@ int main(int argc, char **argv)
         run_worker_node(rank);
     }
 
-    // 7. Terminate MPI execution environment
+    // 3. Terminate MPI execution environment
     MPI_Finalize();
     return 0;
 }

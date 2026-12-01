@@ -2,7 +2,7 @@
 // TCP Socket Server Implementation
 // ==========================================
 
-#include <stdio.h>
+#include <common/logger.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -19,14 +19,14 @@ int init_tcp_server(int port)
     // 1. Create server socket
     if ((server_fd = socket(AF_INET, SOCK_STREAM, 0)) == 0)
     {
-        perror("[SocketError] Socket creation failed");
+        log_errno(LOG_LEVEL_ERROR, "SocketServer", "Socket creation failed");
         return -1;
     }
 
-    // 2. Attach socket to the port to prevent 'Address already in use' errors
+    // Attach socket to the port to prevent 'Address already in use' errors
     if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt)))
     {
-        perror("[SocketError] setsockopt failed");
+        log_errno(LOG_LEVEL_ERROR, "SocketServer", "Failed to configure socket options");
         close(server_fd);
         return -1;
     }
@@ -35,10 +35,10 @@ int init_tcp_server(int port)
     address.sin_addr.s_addr = INADDR_ANY;
     address.sin_port = htons(port);
 
-    // 3. Bind socket to port
+    // 2. Bind socket to port
     if (bind(server_fd, (struct sockaddr *)&address, sizeof(address)) < 0)
     {
-        perror("[SocketError] Bind failed");
+        log_errno(LOG_LEVEL_ERROR, "SocketServer", "Failed to bind socket to port %d", port);
         close(server_fd);
         return -1;
     }
@@ -46,7 +46,7 @@ int init_tcp_server(int port)
     // 3. Start listening
     if (listen(server_fd, BACKLOG) < 0)
     {
-        perror("[SocketError] Listen failed");
+        log_errno(LOG_LEVEL_ERROR, "SocketServer", "Failed to listen on port %d", port);
         close(server_fd);
         return -1;
     }
@@ -60,14 +60,14 @@ int accept_client_connection(int server_fd)
     int addrlen = sizeof(address);
     int new_socket;
 
-    printf("[SocketServer] Waiting for incoming client connection...\n");
+    log_msg(LOG_LEVEL_INFO, "SocketServer", "Waiting for incoming client connection");
     if ((new_socket = accept(server_fd, (struct sockaddr *)&address, (socklen_t *)&addrlen)) < 0)
     {
-        perror("[SocketError] Accept failed");
+        log_errno(LOG_LEVEL_ERROR, "SocketServer", "Failed to accept client connection");
         return -1;
     }
 
-    printf("[SocketServer] Client successfully connected!\n");
+    log_msg(LOG_LEVEL_INFO, "SocketServer", "Client successfully connected");
     return new_socket;
 }
 
@@ -82,18 +82,20 @@ int receive_exact_bytes(int client_fd, char *buffer, size_t total_bytes)
 
         if (result < 0)
         {
-            perror("[SocketError] Error reading from client socket");
+            log_errno(LOG_LEVEL_ERROR, "SocketServer", "Failed while reading from client socket");
             return -1;
         }
         else if (result == 0)
         {
-            fprintf(stderr, "[SocketError] Client disconnected prematurely before sending all data.\n");
+            log_msg(LOG_LEVEL_ERROR, "SocketServer",
+                    "Client disconnected prematurely before sending all data (%zu/%zu bytes received)",
+                    bytes_received, total_bytes);
             return -1;
         }
 
         bytes_received += result;
     }
 
-    printf("[SocketServer] Successfully received %zu bytes.\n", bytes_received);
+    log_msg(LOG_LEVEL_INFO, "SocketServer", "Successfully received %zu bytes", bytes_received);
     return 0;
 }

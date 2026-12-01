@@ -3,8 +3,8 @@
 // ======================================================
 
 #include <ctype.h>
-#include <errno.h>
 #include <stdio.h>
+#include <common/logger.h>
 #include <stdlib.h>
 #include <string.h>
 #include "audio_config.h"
@@ -45,13 +45,12 @@ static char *trim_whitespace(char *str)
  */
 static int parse_band_edges(char *val, double out_edges[AUDIO_NUM_BANDS + 1])
 {
-    // 1. Validate input buffer and output array
     if (!val || !out_edges)
     {
         return -1;
     }
 
-    // 2. Tokenize comma-separated frequency values and convert to double
+    // Tokenize comma-separated frequency values and convert to double
     int count = 0;
     char *token = strtok(val, ",");
     while (token != NULL && count <= AUDIO_NUM_BANDS)
@@ -73,7 +72,7 @@ static int parse_band_edges(char *val, double out_edges[AUDIO_NUM_BANDS + 1])
         token = strtok(NULL, ",");
     }
 
-    // 3. Ensure exact edge count and no trailing extra tokens
+    // Ensure exact edge count and no trailing extra tokens
     if (count != AUDIO_NUM_BANDS + 1 || token != NULL)
     {
         return -1;
@@ -91,20 +90,18 @@ static int parse_band_edges(char *val, double out_edges[AUDIO_NUM_BANDS + 1])
  */
 static FILE *open_audio_config_file(char *resolved_path, size_t resolved_size)
 {
-    // 1. Verify that AUDIO_CONFIG_PATH environment variable is set
     const char *env_path = getenv("AUDIO_CONFIG_PATH");
     if (env_path == NULL || env_path[0] == '\0')
     {
-        fprintf(stderr, "[AudioConfig Error] AUDIO_CONFIG_PATH environment variable is not set.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioConfig", "AUDIO_CONFIG_PATH environment variable is not set");
         return NULL;
     }
 
-    // 2. Open the configuration file at the specified path
+    // Open the configuration file at the specified path
     FILE *fp = fopen(env_path, "r");
     if (fp == NULL)
     {
-        fprintf(stderr, "[AudioConfig Error] Failed to open '%s': %s\n",
-                env_path, strerror(errno));
+        log_errno(LOG_LEVEL_ERROR, "AudioConfig", "Failed to open '%s'", env_path);
         return NULL;
     }
 
@@ -128,7 +125,7 @@ static FILE *open_audio_config_file(char *resolved_path, size_t resolved_size)
 static int apply_config_kv(const char *key, char *val, const char *filepath,
                            AudioFormatConfig *out_config)
 {
-    // 1. Match known configuration keys and convert values
+    // Match known configuration keys and convert values
     if (strcmp(key, "audio_format") == 0)
     {
         snprintf(out_config->audio_format, AUDIO_FORMAT_NAME_MAX, "%s", val);
@@ -157,7 +154,8 @@ static int apply_config_kv(const char *key, char *val, const char *filepath,
     {
         if (parse_band_edges(val, out_config->band_edges_hz) < 0)
         {
-            fprintf(stderr, "[AudioConfig Error] Invalid band_edges_hz format in '%s'.\n", filepath);
+            log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                    "Invalid band_edges_hz format in '%s'", filepath);
             return -1;
         }
     }
@@ -183,7 +181,8 @@ static int apply_config_kv(const char *key, char *val, const char *filepath,
     }
     else
     {
-        fprintf(stderr, "[AudioConfig Warning] Unknown configuration key '%s' ignored.\n", key);
+        log_msg(LOG_LEVEL_WARN, "AudioConfig",
+                "Unknown configuration key '%s' ignored", key);
     }
 
     return 0;
@@ -196,13 +195,12 @@ static int apply_config_kv(const char *key, char *val, const char *filepath,
  */
 static void init_default_audio_config(AudioFormatConfig *config)
 {
-    // 1. Safely ignore NULL pointer
     if (!config)
     {
         return;
     }
 
-    // 2. Populate default supported audio and FFT parameters
+    // Populate default supported audio and FFT parameters
     snprintf(config->audio_format, AUDIO_FORMAT_NAME_MAX, "PCM");
     config->bits_per_sample = 16;
     config->channels = 1;
@@ -232,15 +230,16 @@ static void init_default_audio_config(AudioFormatConfig *config)
  */
 static int validate_audio_config(const AudioFormatConfig *config)
 {
-    // 1. Check struct pointer and supported format string
     if (!config)
     {
         return -1;
     }
 
+    // 1. Check supported format string
     if (strcmp(config->audio_format, "PCM") != 0)
     {
-        fprintf(stderr, "[AudioConfig Error] Unsupported audio_format '%s' (only 'PCM' is supported).\n",
+        log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                "Unsupported audio_format '%s' (only 'PCM' is supported)",
                 config->audio_format);
         return -1;
     }
@@ -248,14 +247,16 @@ static int validate_audio_config(const AudioFormatConfig *config)
     // 2. Validate sample width and channel count supported by the DSP pipeline
     if (config->bits_per_sample != 16)
     {
-        fprintf(stderr, "[AudioConfig Error] Unsupported bits_per_sample %d (only 16-bit is supported).\n",
+        log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                "Unsupported bits_per_sample %d (only 16-bit is supported)",
                 config->bits_per_sample);
         return -1;
     }
 
     if (config->channels != 1)
     {
-        fprintf(stderr, "[AudioConfig Error] Unsupported channels %d (only mono=1 is supported).\n",
+        log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                "Unsupported channels %d (only mono=1 is supported)",
                 config->channels);
         return -1;
     }
@@ -264,7 +265,8 @@ static int validate_audio_config(const AudioFormatConfig *config)
     if (config->sample_rate <= 0.0 || config->fft_window_size < 64 ||
         config->overlap_ratio < 0.0 || config->overlap_ratio >= 0.9)
     {
-        fprintf(stderr, "[AudioConfig Error] Invalid DSP parameters in configuration.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                "Invalid DSP parameters in configuration");
         return -1;
     }
 
@@ -274,7 +276,8 @@ static int validate_audio_config(const AudioFormatConfig *config)
         if (config->band_edges_hz[i] <= 0.0 ||
             config->band_edges_hz[i] >= config->band_edges_hz[i + 1])
         {
-            fprintf(stderr, "[AudioConfig Error] Invalid band_edges_hz ordering at index %d.\n", i);
+            log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                    "Invalid band_edges_hz ordering at index %d", i);
             return -1;
         }
     }
@@ -286,7 +289,8 @@ static int validate_audio_config(const AudioFormatConfig *config)
         config->max_onset_history < 2 ||
         config->default_bpm <= 0.0f)
     {
-        fprintf(stderr, "[AudioConfig Error] Invalid LED or BPM tracking thresholds in configuration.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioConfig",
+                "Invalid LED or BPM tracking thresholds in configuration");
         return -1;
     }
 
@@ -295,16 +299,15 @@ static int validate_audio_config(const AudioFormatConfig *config)
 
 int load_audio_config(AudioFormatConfig *out_config)
 {
-    // 1. Validate output pointer
     if (!out_config)
     {
         return -1;
     }
 
-    // 2. Start configuration from known defaults
+    // 1. Start configuration from known defaults
     init_default_audio_config(out_config);
 
-    // 3. Open the .config file
+    // 2. Open config file
     char used_path[CONFIG_PATH_MAX] = {0};
     FILE *fp = open_audio_config_file(used_path, sizeof(used_path));
     if (!fp)
@@ -331,7 +334,7 @@ int load_audio_config(AudioFormatConfig *out_config)
         char *eq = strchr(trimmed, '=');
         if (!eq)
         {
-            fprintf(stderr, "[AudioConfig Warning] Ignoring malformed line: %s\n", trimmed);
+            log_msg(LOG_LEVEL_WARN, "AudioConfig", "Ignoring malformed line: %s", trimmed);
             continue;
         }
 
@@ -348,6 +351,5 @@ int load_audio_config(AudioFormatConfig *out_config)
 
     fclose(fp);
 
-    // 4. Validate parsed configuration
     return validate_audio_config(out_config);
 }

@@ -2,11 +2,10 @@
 // FFTW3 Audio Spectral & Tempo Processor Implementation
 // ======================================================
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <fftw3.h>
-#include <string.h>
+#include <common/logger.h>
 #include "audio_processor.h"
 
 #ifndef M_PI
@@ -45,7 +44,7 @@ static int init_fft_resources(size_t window_size, double **out_in, fftw_complex 
 
     if (!in || !out)
     {
-        fprintf(stderr, "[AudioProcessor Error] Failed to allocate SIMD-aligned FFTW buffers.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioProcessor", "Failed to allocate SIMD-aligned FFTW buffers");
         if (in)
             fftw_free(in);
         if (out)
@@ -57,7 +56,7 @@ static int init_fft_resources(size_t window_size, double **out_in, fftw_complex 
     fftw_plan plan = fftw_plan_dft_r2c_1d((int)window_size, in, out, FFTW_ESTIMATE);
     if (!plan)
     {
-        fprintf(stderr, "[AudioProcessor Error] Failed to create FFTW r2c plan.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioProcessor", "Failed to create FFTW r2c plan");
         fftw_free(in);
         fftw_free(out);
         return -1;
@@ -114,7 +113,7 @@ static int init_tempo_tracker(TempoTracker *tracker, size_t capacity, float init
     tracker->onset_times_sec = (double *)malloc(sizeof(double) * capacity);
     if (!tracker->onset_times_sec)
     {
-        fprintf(stderr, "[AudioProcessor Error] Failed to allocate BPM onset buffer.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioProcessor", "Failed to allocate BPM onset buffer");
         return -1;
     }
 
@@ -168,7 +167,7 @@ static double *create_hann_window(size_t window_size)
     double *hann_window = (double *)malloc(sizeof(double) * window_size);
     if (!hann_window)
     {
-        fprintf(stderr, "[AudioProcessorError] Failed to allocate Hann window buffer.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioProcessor", "Failed to allocate Hann window buffer");
         return NULL;
     }
 
@@ -471,7 +470,7 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
     // 1. Validate buffer, byte count, and loaded configuration
     if (!pcm_buffer || num_bytes == 0 || !config)
     {
-        fprintf(stderr, "[AudioProcessor Error] Invalid PCM buffer or config passed for processing.\n");
+        log_msg(LOG_LEVEL_ERROR, "AudioProcessor", "Invalid PCM buffer or config passed for processing");
         return -1;
     }
 
@@ -492,7 +491,8 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
     // 4. Ensure the buffer contains enough samples to fill at least one FFT window
     if (total_samples < window_size)
     {
-        fprintf(stderr, "[FFT Warning] Buffer size (%zu samples) is smaller than the FFT window (%zu).\n",
+        log_msg(LOG_LEVEL_WARN, "AudioProcessor",
+                "Buffer size (%zu samples) is smaller than the FFT window (%zu)",
                 total_samples, window_size);
 
         // Clean out results

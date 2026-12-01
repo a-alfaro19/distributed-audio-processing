@@ -1,4 +1,5 @@
 # distributed-audio-processing
+
 Sistema distribuido en C para procesamiento de audio con MPI y TCP/IP, incluyendo servidor/clúster, cliente WAV con cifrado XOR y utilidades de análisis de audio.
 
 ---
@@ -18,7 +19,9 @@ make run-server
 En otra terminal:
 
 ```bash
-gcc -Wall -Wextra -std=gnu99 -Iinclude dummy_client.c build/lib/libcrypto.a build/lib/libcommon.a -o bin/dummy_client  -lm
+gcc -Wall -Wextra -std=gnu99 -Iinclude dummy_client.c \
+  build/lib/libcrypto.a build/lib/libcommon.a \
+  -o bin/dummy_client -lmdummy_client  -lm
 . ./.env
 ./bin/dummy_client
 ```
@@ -34,7 +37,7 @@ make clean
 ## Cliente y cifrado de WAV
 
 | Archivo | Qué hace |
-|---|---|
+| --- | --- |
 | `src/client/cliente.c` | Abre el WAV, revisa la firma RIFF/WAVE y envía el tamaño y el audio por bloques. |
 | `src/client/cifrado.c` | Aplica XOR con la clave que recibe. La misma función sirve para descifrar. |
 | `include/client/cifrado.h` | Declara la función de cifrado para que la puedan usar otros módulos. |
@@ -71,7 +74,7 @@ de muestreo. Aplica Hann y una FFT de 2048 puntos. Agrupa la energia por
 frecuencia y entrega ocho alturas de 0 a 8.
 
 | Columna | Rango o dato |
-|---|---|
+| --- | --- |
 | 1 | 20 a 100 Hz |
 | 2 | 100 a 250 Hz |
 | 3 | 250 a 500 Hz |
