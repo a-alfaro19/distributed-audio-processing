@@ -1,7 +1,7 @@
-#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <fftw3.h>
+#include <common/logger.h>
 #include "fft_processor.h"
 
 #ifndef M_PI
@@ -25,7 +25,7 @@ static int init_fft_resources(size_t window_size, double **out_in, fftw_complex 
 
     if (!in || !out)
     {
-        fprintf(stderr, "[FFT Error] Failed to allocate FFTW aligned memory.\n");
+        log_msg(LOG_LEVEL_ERROR, "FFTProcessor", "Failed to allocate FFTW aligned memory");
         if (in)
             fftw_free(in);
         if (out)
@@ -37,7 +37,7 @@ static int init_fft_resources(size_t window_size, double **out_in, fftw_complex 
     fftw_plan plan = fftw_plan_dft_r2c_1d((int)window_size, in, out, FFTW_ESTIMATE);
     if (!plan)
     {
-        fprintf(stderr, "[FFT Error] Failed to create FFTW plan.\n");
+        log_msg(LOG_LEVEL_ERROR, "FFTProcessor", "Failed to create FFTW plan");
         fftw_free(in);
         fftw_free(out);
         return -1;
@@ -61,7 +61,7 @@ static double *create_hann_window(size_t window_size)
     double *hann_window = (double *)malloc(sizeof(double) * window_size);
     if (!hann_window)
     {
-        fprintf(stderr, "[FFT Error] Failed to allocate Hann window buffer.\n");
+        log_msg(LOG_LEVEL_ERROR, "FFTProcessor", "Failed to allocate Hann window buffer");
         return NULL;
     }
 
@@ -99,7 +99,7 @@ static int execute_sliding_fft(const int16_t *samples, size_t total_samples,
     // 1. Verify valid arguments
     if (!samples || !hann_window || !in || !out || !plan)
     {
-        fprintf(stderr, "[FFT Error] Invalid arguments passed to execute_sliding_fft.\n");
+        log_msg(LOG_LEVEL_ERROR, "FFTProcessor", "Invalid arguments passed to execute_sliding_fft");
         return -1;
     }
 
@@ -132,7 +132,7 @@ int process_audio_fft(const uint8_t *pcm_buffer, size_t num_bytes)
     // 1. Ensure the buffer is not null or empty
     if (!pcm_buffer || num_bytes == 0)
     {
-        fprintf(stderr, "[FFT Error] Invalid PCM buffer passed for processing.\n");
+        log_msg(LOG_LEVEL_ERROR, "FFTProcessor", "Invalid PCM buffer passed for processing");
         return -1;
     }
 
@@ -147,7 +147,8 @@ int process_audio_fft(const uint8_t *pcm_buffer, size_t num_bytes)
     // 4. Ensure the buffer contains enough samples to fill at least one FFT window
     if (total_samples < window_size)
     {
-        fprintf(stderr, "[FFT Warning] Buffer size (%zu samples) is smaller than the FFT window (%zu).\n",
+        log_msg(LOG_LEVEL_WARN, "FFTProcessor",
+                "Buffer size (%zu samples) is smaller than the FFT window (%zu)",
                 total_samples, window_size);
         return 0;
     }
@@ -178,7 +179,7 @@ int process_audio_fft(const uint8_t *pcm_buffer, size_t num_bytes)
     if (execute_sliding_fft(samples, total_samples, window_size, hop_size,
                             hann_window, in, out, plan, num_bins, &frames_processed) < 0)
     {
-        fprintf(stderr, "[FFT Error] Failed during sliding window FFT execution.\n");
+        log_msg(LOG_LEVEL_ERROR, "FFTProcessor", "Failed during sliding window FFT execution");
         free(hann_window);
         fftw_destroy_plan(plan);
         fftw_free(in);
@@ -186,8 +187,9 @@ int process_audio_fft(const uint8_t *pcm_buffer, size_t num_bytes)
         return -1;
     }
 
-    printf("[FFT Processor] Successfully processed %zu frames (Window: %zu, Hop: %zu) using FFTW3.\n",
-           frames_processed, window_size, hop_size);
+    log_msg(LOG_LEVEL_INFO, "FFTProcessor",
+            "Successfully processed %zu frames (Window: %zu, Hop: %zu) using FFTW3",
+            frames_processed, window_size, hop_size);
 
     // 9. Clean up resources
     free(hann_window);

@@ -11,3 +11,6 @@ localhost slots=3
 # <Master Node IP> slots=2
 # <Worker Node 1 IP> slots=1
 # <Worker Node 2 IP> slots=1
+# master slots=1
+# worker1 slots=1
+# worker2 slots=1

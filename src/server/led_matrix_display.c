@@ -1,0 +1,169 @@
+// ==============================================
+// 8x8 LED Matrix Real-Time Display Implementation
+// ==============================================
+
+#define _POSIX_C_SOURCE 200809L
+
+#include "led_matrix_display.h"
+
+#include <errno.h>
+#include <time.h>
+#include <lib/libaudio.h>
+#include <common/logger.h>
+
+/**
+ * @brief Sleeps for the specified duration in microseconds, retrying on EINTR.
+ *
+ * @param microseconds Target sleep interval in microseconds.
+ */
+static void sleep_us(uint64_t microseconds)
+{
+    struct timespec ts = {
+        .tv_sec = (time_t)(microseconds / 1000000ULL),
+        .tv_nsec = (long)((microseconds % 1000000ULL) * 1000ULL)};
+
+    // Retry if interrupted by a signal so the full frame/beat interval elapses.
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
+    {
+    }
+}
+
+/**
+ * @brief Resolves and clamps the matrix refresh interval in milliseconds.
+ *
+ * @param refresh_interval_ms Consolidated refresh interval from audio stats.
+ * @param bpm                 Consolidated tempo estimate in BPM.
+ * @return Clamped refresh period in [AUDIO_MATRIX_REFRESH_MIN_MS, AUDIO_MATRIX_REFRESH_MAX_MS].
+ */
+static unsigned clamp_refresh_ms(double refresh_interval_ms, double bpm)
+{
+    double target_ms = refresh_interval_ms;
+
+    // Derive a sixteenth-note-like refresh interval from BPM if no explicit interval is set.
+    if (target_ms <= 0.0 && bpm > 0.0)
+    {
+        target_ms = (60000.0 / bpm) / 4.0;
+    }
+
+    // Fallback default refresh interval when neither refresh_interval_ms nor BPM is valid.
+    if (target_ms <= 0.0)
+    {
+        target_ms = 50.0;
+    }
+
+    if (target_ms < AUDIO_MATRIX_REFRESH_MIN_MS)
+    {
+        return AUDIO_MATRIX_REFRESH_MIN_MS;
+    }
+    if (target_ms > AUDIO_MATRIX_REFRESH_MAX_MS)
+    {
+        return AUDIO_MATRIX_REFRESH_MAX_MS;
+    }
+
+    return (unsigned)target_ms;
+}
+
+/**
+ * @brief Clamps a per-step decay value into the uint8_t range [0, 255].
+ *
+ * @param decay_per_step Consolidated decay factor.
+ * @return Clamped decay value suitable for audio_matrix_set_timing().
+ */
+static uint8_t clamp_decay_u8(double decay_per_step)
+{
+    if (decay_per_step <= 0.0)
+    {
+        return 0;
+    }
+    if (decay_per_step >= 255.0)
+    {
+        return 255;
+    }
+    return (uint8_t)decay_per_step;
+}
+
+void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
+                               const GlobalAudioStats *stats,
+                               const AudioFrameResult *results,
+                               int num_results,
+                               uint64_t audio_bytes)
+{
+    if (!audio_cfg || !stats || audio_cfg->sample_rate <= 0.0 || audio_bytes == 0)
+    {
+        return;
+    }
+
+    // 1. Open the 8x8 LED matrix handle.
+    audio_matrix *matrix = audio_matrix_open(NULL);
+    if (!matrix)
+    {
+        log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "LED matrix unavailable");
+        return;
+    }
+
+    // 2. Configure hardware animation timing and bar decay.
+    unsigned refresh_ms = clamp_refresh_ms(stats->refresh_interval_ms, stats->global_bpm);
+    uint8_t decay = clamp_decay_u8(stats->decay_per_step);
+    if (audio_matrix_set_timing(matrix, refresh_ms, decay) != 0)
+    {
+        log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to set matrix timing");
+    }
+
+    // 3. Compute total PCM samples from audio payload size and format config.
+    size_t bytes_per_sample = ((size_t)audio_cfg->bits_per_sample / 8u) * (size_t)audio_cfg->channels;
+    uint64_t total_samples = (bytes_per_sample > 0) ? (audio_bytes / bytes_per_sample) : 0;
+
+    // 4. Compute step duration from sample rate (~50 ms default) or BPM tempo.
+    uint64_t rate_hz = (uint64_t)audio_cfg->sample_rate;
+    uint64_t step_samples = (rate_hz / 20u > 0) ? (rate_hz / 20u) : 1u;
+    uint64_t step_us = (step_samples * 1000000ULL) / rate_hz;
+
+    if (stats->global_bpm > 1.0)
+    {
+        // Use 4 subdivisions per beat to follow the estimated tempo.
+        double beat_us = (60.0 * 1000000.0) / stats->global_bpm;
+        uint64_t bpm_step_us = (uint64_t)(beat_us / 4.0);
+        if (bpm_step_us > 0)
+        {
+            step_us = bpm_step_us;
+        }
+    }
+
+    size_t num_steps = (size_t)((total_samples + step_samples - 1u) / step_samples);
+
+    // 5. Stream frame levels to the matrix while respecting pacing.
+    uint8_t levels[AUDIO_MATRIX_COLS] = {0};
+    for (size_t s = 0; s < num_steps; s++)
+    {
+        if (results && num_results > 0)
+        {
+            const AudioFrameResult *src = &results[s % (size_t)num_results];
+            for (int c = 0; c < AUDIO_MATRIX_COLS; c++)
+            {
+                int raw = src->led_heights[c % AUDIO_NUM_BANDS];
+                uint8_t val = (raw > 0) ? (uint8_t)raw : 0u;
+                levels[c] = (val > AUDIO_MATRIX_ROWS) ? AUDIO_MATRIX_ROWS : val;
+            }
+        }
+
+        if (audio_matrix_show_levels(matrix, levels) != 0)
+        {
+            // Stop immediately if the USB/matrix device was disconnected.
+            if (errno == ENODEV)
+            {
+                log_msg(LOG_LEVEL_ERROR, "MatrixDisplay", "Device disconnected, stopping playback");
+                break;
+            }
+            log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to send frame levels");
+        }
+
+        if (step_us > 0)
+        {
+            sleep_us(step_us);
+        }
+    }
+
+    // 6. Clear LEDs and release the device handle.
+    audio_matrix_clear(matrix);
+    audio_matrix_close(matrix);
+}

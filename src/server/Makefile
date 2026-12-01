@@ -18,6 +18,7 @@ TARGET = ../../bin/server
 BUILD_ROOT = ../../build/server
 COMMON_LIB = ../../build/lib/libcommon.a
 CRYPTO_LIB = ../../build/lib/libcrypto.a
+AUDIO_LIB = ../../build/lib/libaudio.a
 
 # Source files and objects
 SRCS = $(wildcard *.c)
@@ -26,8 +27,8 @@ OBJS = $(patsubst %.c, $(BUILD_ROOT)/%.o, $(SRCS))
 # Main build rule
 all: $(TARGET)
 
-$(TARGET): $(OBJS) $(CRYPTO_LIB) $(COMMON_LIB)
-	$(CC) $(CFLAGS) $(OBJS) $(CRYPTO_LIB) $(COMMON_LIB) -o $(TARGET) $(LDFLAGS)
+$(TARGET): $(OBJS) $(CRYPTO_LIB) $(COMMON_LIB) $(AUDIO_LIB)
+	$(CC) $(CFLAGS) $(OBJS) $(CRYPTO_LIB) $(COMMON_LIB) $(AUDIO_LIB) -o $(TARGET) $(LDFLAGS)
 
 $(BUILD_ROOT)/%.o: %.c
 	@mkdir -p $(dir $@)

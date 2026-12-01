@@ -2,10 +2,9 @@
 // Worker Node Control Logic Implementation
 // ==========================================
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <mpi.h>
-#include <inttypes.h>
+#include <common/logger.h>
 #include "crypto/cifrado.h"
 #include "audio_config.h"
 #include "audio_processor.h"
@@ -47,7 +46,7 @@ char *receive_xor_key(int rank, int *out_key_len)
 
     if (key_length <= 0)
     {
-        fprintf(stderr, "[Worker %d Error] Received invalid key length (%d).\n", rank, key_length);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Received invalid key length (%d)", rank, key_length);
         return NULL;
     }
 
@@ -55,7 +54,7 @@ char *receive_xor_key(int rank, int *out_key_len)
     char *xor_key = (char *)malloc(key_length + 1);
     if (!xor_key)
     {
-        fprintf(stderr, "[Worker %d Error] Failed to allocate memory for XOR key.\n", rank);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Failed to allocate memory for XOR key", rank);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
@@ -91,7 +90,7 @@ uint8_t *receive_audio_fragment(int rank, int *out_chunk_size, uint64_t *out_glo
     uint8_t *my_chunk = (uint8_t *)malloc(my_chunk_size);
     if (!my_chunk)
     {
-        fprintf(stderr, "[Worker %d Error] Failed to allocate memory for audio chunk (%d bytes).\n", rank, my_chunk_size);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Failed to allocate memory for audio chunk (%d bytes)", rank, my_chunk_size);
         return NULL;
     }
 
@@ -134,7 +133,7 @@ void run_worker_node(int rank)
     AudioFormatConfig audio_cfg;
     if (receive_audio_config(&audio_cfg) != MPI_SUCCESS)
     {
-        fprintf(stderr, "[Worker %d Error] Failed to receive broadcasted audio configuration.\n", rank);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Failed to receive broadcasted audio configuration", rank);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
@@ -159,7 +158,7 @@ void run_worker_node(int rank)
     // 3. Decrypt audio chunk
     if (decrypt_buffer(my_chunk, my_chunk_size, (const uint8_t *)xor_key, key_length, my_global_offset) < 0)
     {
-        fprintf(stderr, "[Worker %d Error] Failed to decrypt audio chunk.\n", rank);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Failed to decrypt audio chunk", rank);
         free(my_chunk);
         free(xor_key);
         MPI_Abort(MPI_COMM_WORLD, 1);
@@ -169,7 +168,7 @@ void run_worker_node(int rank)
     AudioFrameResult results = {0};
     if (process_audio_chunk(my_chunk, (size_t)my_chunk_size, &audio_cfg, &results) < 0)
     {
-        fprintf(stderr, "[Worker %d Error] Audio processing failed.\n", rank);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Audio processing failed", rank);
         free(my_chunk);
         free(xor_key);
         MPI_Abort(MPI_COMM_WORLD, 1);
@@ -178,7 +177,7 @@ void run_worker_node(int rank)
     // 5. Send results to master
     if (send_audio_results(&results) != MPI_SUCCESS)
     {
-        fprintf(stderr, "[Worker %d Error] Failed to gather audio result to master.\n", rank);
+        log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Failed to gather audio result to master", rank);
         free(my_chunk);
         free(xor_key);
         MPI_Abort(MPI_COMM_WORLD, 1);

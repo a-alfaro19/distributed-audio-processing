@@ -1,3 +1,7 @@
+// ==============================================
+// FFT Processor Header
+// ==============================================
+
 #ifndef FFT_PROCESSOR_H
 #define FFT_PROCESSOR_H
 

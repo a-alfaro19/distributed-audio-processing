@@ -13,11 +13,16 @@ CFLAGS = -Wall -Wextra -std=gnu99 -Iinclude
 # Client-specific flags
 CLIENT_CPPFLAGS = -Iinclude -Iinclude/client -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64
 CLIENT_CFLAGS = -std=c11 -Wall -Wextra -O2
+CLIENT_HOST ?= 127.0.0.1
+CLIENT_PORT ?= 8080
+CLIENT_WAV ?=
 
 # Directories
 BIN_DIR = bin
 BUILD_DIR = build
 SERVER_DIR = src/server
+CLIENT_TARGET = $(BIN_DIR)/cliente
+CLIENT_OBJS = $(BUILD_DIR)/client/cliente.o $(BUILD_DIR)/client/cifrado.o
 
 # Library paths
 COMMON_LIB = $(BUILD_DIR)/lib/libcommon.a
@@ -32,7 +37,7 @@ COMMON_OBJS = $(patsubst src/common/%.c, $(BUILD_DIR)/lib/common/%.o, $(COMMON_S
 CRYPTO_SRCS = $(wildcard src/crypto/*.c)
 CRYPTO_OBJS = $(patsubst src/crypto/%.c, $(BUILD_DIR)/lib/crypto/%.o, $(CRYPTO_SRCS))
 
-.PHONY: all libs libaudio probar-libaudio demo-matriz server run-server client cliente probar-fft clean clean-server
+.PHONY: all libs libaudio probar-libaudio demo-matriz server run-server client run-client cliente probar-fft clean clean-server
 
 # Default target: compile everything essential
 all: libs libaudio server cliente
@@ -90,7 +95,7 @@ $(BIN_DIR)/demo_matriz: pruebas/demo_matriz.c $(AUDIO_LIB)
 # ==========================================
 # Server / MPI Cluster Rules
 # ==========================================
-server: libs
+server: libs libaudio
 		@mkdir -p $(BIN_DIR)
 		@mkdir -p $(BUILD_DIR)/server
 		$(MAKE) -C $(SERVER_DIR)
@@ -103,9 +108,25 @@ run-server: server
 # ==========================================
 client: cliente
 
-# Compila el cliente TCP y el cifrado XOR.
-cliente: src/client/cliente.c src/client/cifrado.c include/client/cifrado.h
-	$(CC) $(CLIENT_CPPFLAGS) $(CLIENT_CFLAGS) src/client/cliente.c src/client/cifrado.c $(LDFLAGS) -o $@
+# Build the client executable from objects under build/client.
+cliente: $(CLIENT_TARGET)
+
+run-client: cliente
+	@test -n "$(CLIENT_WAV)" || { echo "Uso: make run-client CLIENT_WAV=ruta/al/audio.wav [CLIENT_HOST=127.0.0.1] [CLIENT_PORT=8080]" >&2; exit 2; }
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+		./$(CLIENT_TARGET) "$(CLIENT_HOST)" "$(CLIENT_PORT)" "$(CLIENT_WAV)"
+
+$(CLIENT_TARGET): $(CLIENT_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CLIENT_OBJS) $(LDFLAGS) -o $@
+
+$(BUILD_DIR)/client/cliente.o: src/client/cliente.c include/crypto/cifrado.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CLIENT_CPPFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/client/cifrado.o: src/crypto/cifrado.c include/crypto/cifrado.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CLIENT_CPPFLAGS) $(CLIENT_CFLAGS) -c $< -o $@
 
 probar-fft: prueba_fft
 	./prueba_fft
@@ -122,6 +143,6 @@ prueba_wav: pruebas/probar_wav.c src/client/analisis_audio.c include/client/anal
 # Global Cleanup
 # ==========================================
 clean:
-		@echo "Cleaning binaries and objects..."
-		rm -rf $(BIN_DIR)/* $(BUILD_DIR)/*
-		rm -f cliente prueba_fft prueba_wav
+	@echo "Cleaning binaries and objects..."
+	rm -rf $(BIN_DIR)/* $(BUILD_DIR)/*
+	rm -f prueba_fft prueba_wav
