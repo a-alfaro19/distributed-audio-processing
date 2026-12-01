@@ -1,5 +1,5 @@
 // ==============================================
-// FFTW3 Audio Spectral & Tempo Processor Header
+// Audio Chunk & FFT Spectral Processor Header
 // ==============================================
 
 #ifndef AUDIO_PROCESSOR_H

@@ -15,6 +15,7 @@
 #include "audio_config.h"
 #include "audio_processor.h"
 #include "audio_classifier.h"
+#include "led_matrix_display.h"
 #include <common/byte_utils.h>
 #include <crypto/cifrado.h>
 
@@ -384,6 +385,9 @@ void run_master_node(int size)
                global_stats.weighted_spectral_centroid_hz,
                global_stats.refresh_interval_ms,
                global_stats.decay_per_step);
+
+        // 12. Real-time matrix playback loop
+        led_matrix_display_stream(&audio_cfg, &global_stats, all_results, size, audio_file_size);
     }
 
     // 10. Clean up resources

@@ -8,8 +8,10 @@
 /**
  * @brief Executes the main control flow for the Master node (rank 0).
  *
- * Initializes the TCP server, receives the incoming audio stream,
- * distributes tasks across worker nodes via MPI, and cleans up resources.
+ * Loads configuration, initializes the TCP server, receives and distributes
+ * the audio stream across cluster nodes, gathers processed results,
+ * classifies the audio and computes global statistics, streams the results
+ * in real time to the LED matrix, and cleans up resources.
  *
  * @param size Total number of MPI processes in the cluster.
  */
