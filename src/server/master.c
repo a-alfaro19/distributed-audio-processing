@@ -15,6 +15,7 @@
 #include "audio_config.h"
 #include "audio_processor.h"
 #include "audio_classifier.h"
+#include "audio_fragments.h"
 #include "led_matrix_display.h"
 #include <common/byte_utils.h>
 #include <crypto/cifrado.h>
@@ -94,61 +95,6 @@ static int read_audio_stream(int client_fd, const uint8_t *key, size_t key_len,
 
     *out_encrypted_buffer = audio_encrypted_buffer;
     *out_size = audio_file_size;
-    return 0;
-}
-
-/**
- * @brief Calculates chunk sizes, buffer displacements, and global XOR offsets for workers.
- *
- * @param total_size Total size of the audio payload in bytes.
- * @param num_workers Number of worker processes.
- * @param out_sendcounts Pointer to store the allocated array of chunk sizes.
- * @param out_displs Pointer to store the allocated array of buffer displacements.
- * @param out_offsets Pointer to store the allocated array of global XOR offsets.
- * @return int 0 on success, or -1 on failure.
- */
-static int calculate_fragments_metadata(uint64_t total_size, int num_workers,
-                                        int **out_sendcounts, int **out_displs, uint64_t **out_offsets)
-{
-    if (num_workers <= 0 || total_size == 0)
-    {
-        return -1;
-    }
-
-    // Allocate memory arrays for MPI distribution metadata
-    int *sendcounts = (int *)malloc(num_workers * sizeof(int));
-    int *displs = (int *)malloc(num_workers * sizeof(int));
-    uint64_t *offsets = (uint64_t *)malloc(num_workers * sizeof(uint64_t));
-
-    if (!sendcounts || !displs || !offsets)
-    {
-        free(sendcounts);
-        free(displs);
-        free(offsets);
-        return -1;
-    }
-
-    // Compute base chunk distribution metrics
-    uint64_t base_chunk = total_size / num_workers;
-    uint64_t remainder = total_size % num_workers;
-    uint64_t current_offset = HEADER_SIZE;
-
-    // Populate chunk sizes, buffer displacements, and global XOR stream offsets per node
-    for (int i = 0; i < num_workers; i++)
-    {
-        // The last worker absorbs any remaining bytes
-        sendcounts[i] = (int)(base_chunk + (i == num_workers - 1 ? remainder : 0));
-
-        displs[i] = (int)(current_offset - HEADER_SIZE);
-        offsets[i] = current_offset;
-
-        // Advance the offset for the next node's chunk
-        current_offset += sendcounts[i];
-    }
-
-    *out_sendcounts = sendcounts;
-    *out_displs = displs;
-    *out_offsets = offsets;
     return 0;
 }
 
@@ -236,7 +182,7 @@ static int process_local_audio_chunk(uint8_t *chunk,
         return -1;
     }
 
-    // 2. Run FFT, 5-band LED mapping, and BPM estimation
+    // 2. Run FFT, 8-band LED mapping, and BPM estimation
     memset(out_result, 0, sizeof(*out_result));
     if (process_audio_chunk(chunk, (size_t)chunk_size, processor_config, out_result) < 0)
     {
@@ -343,7 +289,9 @@ void run_master_node(int size)
     int *sendcounts = NULL;
     int *displs = NULL;
     uint64_t *offsets = NULL;
-    if (calculate_fragments_metadata(audio_file_size, size, &sendcounts, &displs, &offsets) < 0)
+    size_t bytes_per_sample = (size_t)(audio_cfg.bits_per_sample / 8) * (size_t)audio_cfg.channels;
+    if (calculate_fragments_metadata(audio_file_size, size, bytes_per_sample, HEADER_SIZE,
+                                     &sendcounts, &displs, &offsets) < 0)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Failed to calculate fragments metadata.");
         free(audio_buffer);

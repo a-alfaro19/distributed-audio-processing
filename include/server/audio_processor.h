@@ -14,7 +14,7 @@
  */
 typedef struct
 {
-    int led_heights[AUDIO_NUM_BANDS]; /**< Normalized LED heights [0..5] across the 5 frequency bands. */
+    int led_heights[AUDIO_NUM_BANDS]; /**< Normalized LED heights [0..8] across the 8 frequency bands. */
     double band_rms[AUDIO_NUM_BANDS]; /**< Raw RMS amplitude per band for classification/heuristics. */
     float bpm;                        /**< Estimated tempo in beats per minute (BPM). */
     double overall_rms;               /**< Global RMS energy across the analyzed audio. */
@@ -24,7 +24,7 @@ typedef struct
 } AudioFrameResult;
 
 /**
- * @brief Orchestrates windowing, FFTW3 spectral analysis, 5-band RMS LED mapping,
+ * @brief Orchestrates windowing, FFTW3 spectral analysis, 8-band RMS LED mapping,
  *        and tempo (BPM) estimation using parameters from audio.config.
  *
  * @param pcm_buffer Pointer to decrypted PCM audio samples.

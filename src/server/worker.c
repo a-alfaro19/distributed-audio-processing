@@ -164,7 +164,7 @@ void run_worker_node(int rank)
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // 4 Run FFT, 5-band LED mapping, and BPM estimation
+    // 4 Run FFT, 8-band LED mapping, and BPM estimation
     AudioFrameResult results = {0};
     if (process_audio_chunk(my_chunk, (size_t)my_chunk_size, &audio_cfg, &results) < 0)
     {

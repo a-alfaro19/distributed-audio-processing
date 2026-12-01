@@ -34,6 +34,38 @@ Se recomienda limpiar artefactos previos antes de compilar o ejecutar:
 make clean
 ```
 
+### Bandas del servidor (una por columna de la matriz 8x8)
+
+Cada trabajador divide el espectro en 8 bandas, definidas por `band_edges_hz`
+en `config/audio.config`. Cada banda se dibuja como una columna con alturas
+de 0 a 8:
+
+| Columna | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Hz | 20–60 | 60–120 | 120–250 | 250–500 | 500–1k | 1k–2k | 2k–6k | 6k–20k |
+
+⚠️ Mantener 250 Hz y 2000 Hz como bordes. La relación graves/agudos que usa
+el clasificador suma las bandas que quedan completas por debajo de 250 Hz y
+por encima de 2 kHz.
+
+Prueba sin MPI ni hardware (requiere `libfftw3-dev`):
+
+```bash
+make probar-bandas-servidor
+```
+
+### Reparto del audio entre nodos
+
+El maestro reparte el audio con `calculate_fragments_metadata`
+(`src/server/audio_fragments.c`). Cada fragmento, salvo el último, tiene un
+número entero de muestras. Si un nodo empezara a mitad de una muestra de
+16 bits, leería los bytes corridos y analizaría ruido. El último fragmento
+se queda con lo que sobre.
+
+```bash
+make probar-fragmentos
+```
+
 ## Cliente y cifrado de WAV
 
 | Archivo | Qué hace |
