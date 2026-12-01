@@ -25,7 +25,10 @@
 #define DEVICE_NAME      "audiousb"
 #define MINOR_BASE       192
 #define USB_TIMEOUT_MS   1000
-#define MAX_PKT_SIZE     (1 + AUDIOUSB_FRAME_SIZE)   /* el comando mas grande */
+/* FRAME y PATTERN son los comandos mas grandes (1 + 8 bytes) */
+#define MAX_PKT_SIZE     (1 + AUDIOUSB_FRAME_SIZE)
+_Static_assert(AUDIOUSB_PATTERN_SIZE <= AUDIOUSB_FRAME_SIZE,
+	       "MAX_PKT_SIZE debe cubrir el comando PATTERN");
 
 struct audiousb {
 	struct usb_device    *udev;
@@ -218,6 +221,16 @@ static long audiousb_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 		len = 4;
 		break;
 	}
+	case AUDIOUSB_IOC_SET_PATTERN: {
+		struct audiousb_pattern p;
+
+		if (copy_from_user(&p, argp, sizeof(p)))
+			return -EFAULT;
+		pkt[0] = AUDIOUSB_CMD_PATTERN;
+		memcpy(&pkt[1], p.rows, AUDIOUSB_PATTERN_SIZE);
+		len = 1 + AUDIOUSB_PATTERN_SIZE;
+		break;
+	}
 	case AUDIOUSB_IOC_CLEAR:
 		pkt[0] = AUDIOUSB_CMD_CLEAR;
 		len = 1;
@@ -311,8 +324,13 @@ static int audiousb_probe(struct usb_interface *interface,
 		goto error;
 	}
 
-	dev_info(&interface->dev, "Pico conectada: /dev/" DEVICE_NAME "%d (out=0x%02x in=0x%02x)\n",
-		 interface->minor - MINOR_BASE, dev->out_ep, dev->in_ep);
+	/*
+	 * Con CONFIG_USB_DYNAMIC_MINORS (Ubuntu, Debian...) el kernel ignora
+	 * MINOR_BASE y el numero depende de otros dispositivos usbmisc
+	 * (hiddev...). Se imprime el nombre real que le asigno.
+	 */
+	dev_info(&interface->dev, "Pico conectada: /dev/%s (out=0x%02x in=0x%02x)\n",
+		 dev_name(interface->usb_dev), dev->out_ep, dev->in_ep);
 	return 0;
 
 error:
