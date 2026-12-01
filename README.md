@@ -2,6 +2,8 @@
 
 Sistema distribuido en C para procesamiento de audio con MPI y TCP/IP, incluyendo servidor/clúster, cliente WAV con cifrado XOR y utilidades de análisis de audio.
 
+Para probar todo el sistema en una sola PC con Linux (cliente, clúster, driver y matriz), ver [docs/prueba_flujo_completo.md](docs/prueba_flujo_completo.md).
+
 ---
 
 ## Servidor y clúster MPI (`feature/server-cluster`)
