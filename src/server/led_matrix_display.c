@@ -11,6 +11,9 @@
 #include <lib/libaudio.h>
 #include <common/logger.h>
 
+_Static_assert(AUDIO_NUM_BANDS == AUDIO_MATRIX_COLS, "one frequency band per matrix column");
+_Static_assert(AUDIO_LED_MAX_HEIGHT == AUDIO_MATRIX_ROWS, "LED heights must span the matrix rows");
+
 /**
  * @brief Sleeps for the specified duration in microseconds, retrying on EINTR.
  *
@@ -140,7 +143,7 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
             const AudioFrameResult *src = &results[s % (size_t)num_results];
             for (int c = 0; c < AUDIO_MATRIX_COLS; c++)
             {
-                int raw = src->led_heights[c % AUDIO_NUM_BANDS];
+                int raw = src->led_heights[c];
                 uint8_t val = (raw > 0) ? (uint8_t)raw : 0u;
                 levels[c] = (val > AUDIO_MATRIX_ROWS) ? AUDIO_MATRIX_ROWS : val;
             }

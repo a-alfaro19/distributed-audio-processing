@@ -37,7 +37,7 @@ COMMON_OBJS = $(patsubst src/common/%.c, $(BUILD_DIR)/lib/common/%.o, $(COMMON_S
 CRYPTO_SRCS = $(wildcard src/crypto/*.c)
 CRYPTO_OBJS = $(patsubst src/crypto/%.c, $(BUILD_DIR)/lib/crypto/%.o, $(CRYPTO_SRCS))
 
-.PHONY: all libs libaudio probar-libaudio demo-matriz server run-server client run-client cliente probar-fft clean clean-server
+.PHONY: all libs libaudio probar-libaudio demo-matriz server run-server probar-bandas-servidor client run-client cliente probar-fft clean clean-server
 
 # Default target: compile everything essential
 all: libs libaudio server cliente
@@ -102,6 +102,14 @@ server: libs libaudio
 
 run-server: server
 	$(MAKE) -C $(SERVER_DIR) run
+
+# Prueba sin MPI: tonos conocidos contra las 8 bandas del analisis del servidor.
+probar-bandas-servidor: $(BIN_DIR)/probar_bandas_servidor
+	AUDIO_CONFIG_PATH=config/audio.config ./$(BIN_DIR)/probar_bandas_servidor
+
+$(BIN_DIR)/probar_bandas_servidor: pruebas/probar_bandas_servidor.c src/server/audio_processor.c src/server/audio_config.c $(COMMON_LIB)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -Iinclude/server pruebas/probar_bandas_servidor.c src/server/audio_processor.c src/server/audio_config.c $(COMMON_LIB) $(LDFLAGS) -lfftw3 -lm -o $@
 
 # ==========================================
 # Client & Local Audio Tests Rules

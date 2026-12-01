@@ -182,14 +182,14 @@ static double *create_hann_window(size_t window_size)
 
 /**
  * @brief Computes per-band RMS amplitudes from an FFT spectrum and maps them
- *        to normalized LED bar heights in the range [0, 5] using config settings.
+ *        to normalized LED bar heights in the range [0, AUDIO_LED_MAX_HEIGHT] using config settings.
  *
  * @param fft_out Complex frequency bins produced by an FFTW real-to-complex transform.
  * @param num_bins Total number of bins in fft_out (window_size / 2 + 1).
  * @param window_size FFT window length in samples used for frequency and amplitude scaling.
  * @param config Validated audio configuration containing band edges and RMS ceiling.
  * @param out_rms Output array receiving the RMS amplitude for each frequency band.
- * @param out_leds Output array receiving the clamped LED height [0..5] per band.
+ * @param out_leds Output array receiving the clamped LED height [0..AUDIO_LED_MAX_HEIGHT] per band.
  * @param out_centroid_hz Output pointer receiving the frame spectral centroid in Hz.
  */
 static void compute_band_rms_and_leds(const fftw_complex *fft_out, size_t num_bins,
@@ -235,7 +235,7 @@ static void compute_band_rms_and_leds(const fftw_complex *fft_out, size_t num_bi
         }
     }
 
-    // 3. Calculate band RMS, store raw band levels, and map to rounded [0..5] LED heights
+    // 3. Calculate band RMS, store raw band levels, and map to rounded [0..AUDIO_LED_MAX_HEIGHT] LED heights
     for (int b = 0; b < AUDIO_NUM_BANDS; b++)
     {
         double rms = (bin_counts[b] > 0)
@@ -243,11 +243,11 @@ static void compute_band_rms_and_leds(const fftw_complex *fft_out, size_t num_bi
                          : 0.0;
         out_rms[b] = rms;
 
-        double scaled = (rms / config->band_rms_ceiling) * 5.0;
+        double scaled = (rms / config->band_rms_ceiling) * AUDIO_LED_MAX_HEIGHT;
         if (scaled < 0.0)
             scaled = 0.0;
-        if (scaled > 5.0)
-            scaled = 5.0;
+        if (scaled > AUDIO_LED_MAX_HEIGHT)
+            scaled = AUDIO_LED_MAX_HEIGHT;
         out_leds[b] = (int)llround(scaled);
     }
 
@@ -356,7 +356,7 @@ static float estimate_bpm(TempoTracker *tracker, const double current_rms[AUDIO_
  * @param plan Pre-configured FFTW real-to-complex execution plan.
  * @param config Validated audio configuration.
  * @param tracker Pointer to initialized TempoTracker state.
- * @param last_leds Output array storing the latest [0..5] LED heights per band.
+ * @param last_leds Output array storing the latest [0..AUDIO_LED_MAX_HEIGHT] LED heights per band.
  * @param out_bpm Output pointer receiving the latest smoothed BPM estimate.
  * @param out_avg_rms Output array receiving averaged RMS amplitude per frequency band.
  * @param out_avg_overall_rms Output pointer receiving averaged global RMS across processed windows.
@@ -546,16 +546,22 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
         double low_energy = 0.0;
         double high_energy = 0.0;
 
+        const double *edges = config->band_edges_hz;
         for (int b = 0; b < AUDIO_NUM_BANDS; b++)
         {
             out_results->led_heights[b] = leds[b];
             out_results->band_rms[b] = (frames > 0) ? avg_band_rms[b] : 0.0;
-        }
 
-        low_energy = (out_results->band_rms[0] * out_results->band_rms[0]) +
-                     (out_results->band_rms[1] * out_results->band_rms[1]);
-        high_energy = (out_results->band_rms[3] * out_results->band_rms[3]) +
-                      (out_results->band_rms[4] * out_results->band_rms[4]);
+            double energy = out_results->band_rms[b] * out_results->band_rms[b];
+            if (edges[b + 1] <= AUDIO_LOW_BANDS_MAX_HZ)
+            {
+                low_energy += energy;
+            }
+            else if (edges[b] >= AUDIO_HIGH_BANDS_MIN_HZ)
+            {
+                high_energy += energy;
+            }
+        }
 
         out_results->bpm = bpm;
         out_results->overall_rms = (frames > 0) ? avg_overall_rms : 0.0;

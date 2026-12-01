@@ -236,7 +236,7 @@ static int process_local_audio_chunk(uint8_t *chunk,
         return -1;
     }
 
-    // 2. Run FFT, 5-band LED mapping, and BPM estimation
+    // 2. Run FFT, 8-band LED mapping, and BPM estimation
     memset(out_result, 0, sizeof(*out_result));
     if (process_audio_chunk(chunk, (size_t)chunk_size, processor_config, out_result) < 0)
     {
