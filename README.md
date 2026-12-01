@@ -66,6 +66,27 @@ se queda con lo que sobre.
 make probar-fragmentos
 ```
 
+### Un cuadro por ventana FFT
+
+Cada nodo analiza su fragmento en ventanas de 2048 muestras con 50 % de
+solapamiento, así que empieza una ventana nueva cada 1024 muestras
+(~23 ms a 44.1 kHz). Cada ventana da un cuadro: las 8 alturas de la matriz.
+
+1. Cada nodo devuelve dos cosas: un resumen (`AudioFrameResult`, para el
+   clasificador) y las alturas de todas sus ventanas (`AudioWindowFrames`).
+2. El maestro junta las alturas con `MPI_Gather` (cuántos bytes manda cada
+   nodo) y `MPI_Gatherv` (los datos), en orden de rank. Ese también es el
+   orden en el tiempo, porque el rank *i* analizó el fragmento *i*.
+3. `led_matrix_display_stream` muestra los cuadros en orden, uno cada
+   `hop / sample_rate`. Espera hasta el instante exacto de cada cuadro, así
+   el tiempo de envío por USB no se acumula y la matriz no se atrasa respecto
+   al audio. El BPM solo ajusta cómo bajan las barras entre cuadros
+   (`SET_TIMING` del firmware).
+
+**Importante:** Los pasos 1 y 2 son colectivas de MPI: maestro y trabajadores tienen que
+llamarlas en el mismo orden (`gather_window_frames` en `master.c` y
+`send_window_frames` en `worker.c`). Si no, el clúster se queda colgado.
+
 ## Cliente y cifrado de WAV
 
 | Archivo | Qué hace |

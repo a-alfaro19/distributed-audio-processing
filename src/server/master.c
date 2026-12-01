@@ -160,6 +160,7 @@ static int distribute_audio_work(const uint8_t *audio_buffer, const char *xor_ke
  * @param global_offset    Global XOR stream offset for this chunk.
  * @param processor_config Audio format and DSP configuration.
  * @param out_result       Output structure receiving the local audio analysis results.
+ * @param out_frames       Output receiving the LED heights of every local window.
  * @return int 0 on success, or -1 on decryption or processing failure.
  */
 static int process_local_audio_chunk(uint8_t *chunk,
@@ -168,9 +169,11 @@ static int process_local_audio_chunk(uint8_t *chunk,
                                      size_t key_len,
                                      uint64_t global_offset,
                                      const AudioFormatConfig *processor_config,
-                                     AudioFrameResult *out_result)
+                                     AudioFrameResult *out_result,
+                                     AudioWindowFrames *out_frames)
 {
-    if (!chunk || chunk_size <= 0 || !xor_key || key_len == 0 || !processor_config || !out_result)
+    if (!chunk || chunk_size <= 0 || !xor_key || key_len == 0 || !processor_config || !out_result ||
+        !out_frames)
     {
         return -1;
     }
@@ -184,7 +187,7 @@ static int process_local_audio_chunk(uint8_t *chunk,
 
     // 2. Run FFT, 8-band LED mapping, and BPM estimation
     memset(out_result, 0, sizeof(*out_result));
-    if (process_audio_chunk(chunk, (size_t)chunk_size, processor_config, out_result) < 0)
+    if (process_audio_chunk(chunk, (size_t)chunk_size, processor_config, out_result, out_frames) < 0)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Audio processing failed.");
         return -1;
@@ -233,6 +236,75 @@ int gather_audio_results(const AudioFrameResult *local_result,
     }
 
     *out_results = gathered;
+    return MPI_SUCCESS;
+}
+
+/**
+ * @brief Collects the per-window LED heights of every rank into one array on
+ *        the master, concatenated in rank order (which is also time order,
+ *        since rank i analyzed the i-th chunk of the audio).
+ *
+ * All ranks must participate: an MPI_Gather of the byte counts followed by an
+ * MPI_Gatherv of the heights (see send_window_frames() in worker.c).
+ *
+ * @param local_frames Master rank's own per-window heights.
+ * @param cluster_size Total number of MPI processes in MPI_COMM_WORLD.
+ * @param out_all Receives the concatenated heights; the caller frees heights.
+ * @return int MPI_SUCCESS on success, or an MPI error code on failure.
+ */
+static int gather_window_frames(const AudioWindowFrames *local_frames,
+                                int cluster_size,
+                                AudioWindowFrames *out_all)
+{
+    int local_bytes = (int)(local_frames->num_windows * AUDIO_NUM_BANDS);
+    int *counts = (int *)calloc((size_t)cluster_size, sizeof(int));
+    int *displs = (int *)calloc((size_t)cluster_size, sizeof(int));
+    if (!counts || !displs)
+    {
+        free(counts);
+        free(displs);
+        return MPI_ERR_NO_MEM;
+    }
+
+    // 1. Learn how many height bytes each rank will send.
+    int err = MPI_Gather(&local_bytes, 1, MPI_INT, counts, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    if (err != MPI_SUCCESS)
+    {
+        free(counts);
+        free(displs);
+        return err;
+    }
+
+    // 2. Place each rank's windows right after the previous rank's.
+    size_t total_bytes = 0;
+    for (int i = 0; i < cluster_size; i++)
+    {
+        displs[i] = (int)total_bytes;
+        total_bytes += (size_t)counts[i];
+    }
+
+    uint8_t *all_heights = (uint8_t *)malloc(total_bytes > 0 ? total_bytes : 1);
+    if (!all_heights)
+    {
+        free(counts);
+        free(displs);
+        return MPI_ERR_NO_MEM;
+    }
+
+    // 3. Receive every rank's heights in rank order.
+    err = MPI_Gatherv(local_frames->heights, local_bytes, MPI_BYTE,
+                      all_heights, counts, displs, MPI_BYTE,
+                      0, MPI_COMM_WORLD);
+    free(counts);
+    free(displs);
+    if (err != MPI_SUCCESS)
+    {
+        free(all_heights);
+        return err;
+    }
+
+    out_all->heights = all_heights;
+    out_all->num_windows = total_bytes / AUDIO_NUM_BANDS;
     return MPI_SUCCESS;
 }
 
@@ -319,8 +391,9 @@ void run_master_node(int size)
 
     // 6. Process local audio chunk
     AudioFrameResult local_results = {0};
+    AudioWindowFrames local_frames = {0};
     if (process_local_audio_chunk(my_chunk, my_chunk_size, (const uint8_t *)xor_key, key_len,
-                                  my_global_offset, &audio_cfg, &local_results) < 0)
+                                  my_global_offset, &audio_cfg, &local_results, &local_frames) < 0)
     {
         free(my_chunk);
         free(sendcounts);
@@ -332,16 +405,11 @@ void run_master_node(int size)
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // 7. Gather results from workers
-    AudioFrameResult *all_results = (AudioFrameResult *)calloc((size_t)size, sizeof(AudioFrameResult));
-    if (!all_results)
-    {
-        log_msg(LOG_LEVEL_ERROR, "Master", "Failed to allocate gathered results array.");
-        free(my_chunk);
-        MPI_Abort(MPI_COMM_WORLD, 1);
-    }
-
-    if (gather_audio_results(&local_results, size, &all_results) != MPI_SUCCESS)
+    // 7. Gather results from workers: one summary per node, then the heights of every window
+    AudioFrameResult *all_results = NULL;
+    AudioWindowFrames all_frames = {0};
+    if (gather_audio_results(&local_results, size, &all_results) != MPI_SUCCESS ||
+        gather_window_frames(&local_frames, size, &all_frames) != MPI_SUCCESS)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Failed to collect results from cluster nodes.");
         free(my_chunk);
@@ -369,10 +437,12 @@ void run_master_node(int size)
                 global_stats.decay_per_step);
 
         // 12. Real-time matrix playback loop
-        led_matrix_display_stream(&audio_cfg, &global_stats, all_results, size, audio_file_size);
+        led_matrix_display_stream(&audio_cfg, &global_stats, &all_frames);
     }
 
     // 10. Clean up resources
+    free(all_frames.heights);
+    free(local_frames.heights);
     free(all_results);
     free(my_chunk);
     free(sendcounts);

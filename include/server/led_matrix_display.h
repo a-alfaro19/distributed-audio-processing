@@ -5,26 +5,24 @@
 #ifndef LED_MATRIX_DISPLAY_H
 #define LED_MATRIX_DISPLAY_H
 
-#include <stdint.h>
 #include "audio_config.h"
 #include "audio_processor.h"
 #include "audio_classifier.h"
 
 /**
- * @brief Streams a consolidated audio analysis frames to the 8x8 LED matrix
- *        in real time according to sample rate, BPM, and timing parameters.
+ * @brief Plays the per-window LED heights on the 8x8 matrix in real time:
+ *        one frame per FFT window, spaced by the window hop
+ *        (hop_size / sample_rate), so the bars follow the audio.
  *
+ * The BPM-derived refresh interval and decay only shape how the bars fall
+ * between frames (firmware-side animation).
  *
- * @param audio_cfg   Pointer to the audio format configuration.
- * @param stats       Pointer to consolidated global audio classification and timing stats.
- * @param results     Array of audio analysis results.
- * @param num_results Number of entries in the @p results array.
- * @param audio_bytes Total size of the received audio payload in bytes.
+ * @param audio_cfg Pointer to the audio format configuration.
+ * @param stats     Pointer to consolidated global audio classification and timing stats.
+ * @param frames    Heights of every window of the whole audio, in time order.
  */
 void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
                                const GlobalAudioStats *stats,
-                               const AudioFrameResult *results,
-                               int num_results,
-                               uint64_t audio_bytes);
+                               const AudioWindowFrames *frames);
 
 #endif /* LED_MATRIX_DISPLAY_H */
