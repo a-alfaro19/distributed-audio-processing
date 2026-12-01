@@ -37,7 +37,7 @@ COMMON_OBJS = $(patsubst src/common/%.c, $(BUILD_DIR)/lib/common/%.o, $(COMMON_S
 CRYPTO_SRCS = $(wildcard src/crypto/*.c)
 CRYPTO_OBJS = $(patsubst src/crypto/%.c, $(BUILD_DIR)/lib/crypto/%.o, $(CRYPTO_SRCS))
 
-.PHONY: all libs libaudio probar-libaudio demo-matriz server run-server probar-bandas-servidor client run-client cliente probar-fft clean clean-server
+.PHONY: all libs libaudio probar-libaudio demo-matriz server run-server probar-bandas-servidor probar-fragmentos client run-client cliente probar-fft clean clean-server
 
 # Default target: compile everything essential
 all: libs libaudio server cliente
@@ -102,6 +102,14 @@ server: libs libaudio
 
 run-server: server
 	$(MAKE) -C $(SERVER_DIR) run
+
+# Prueba sin MPI: reparto del audio en fragmentos con muestras completas.
+probar-fragmentos: $(BIN_DIR)/probar_fragmentos
+	./$(BIN_DIR)/probar_fragmentos
+
+$(BIN_DIR)/probar_fragmentos: pruebas/probar_fragmentos.c src/server/audio_fragments.c include/server/audio_fragments.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Iinclude/server pruebas/probar_fragmentos.c src/server/audio_fragments.c -o $@
 
 # Prueba sin MPI: tonos conocidos contra las 8 bandas del analisis del servidor.
 probar-bandas-servidor: $(BIN_DIR)/probar_bandas_servidor

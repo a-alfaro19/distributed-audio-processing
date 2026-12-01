@@ -54,6 +54,18 @@ Prueba sin MPI ni hardware (requiere `libfftw3-dev`):
 make probar-bandas-servidor
 ```
 
+### Reparto del audio entre nodos
+
+El maestro reparte el audio con `calculate_fragments_metadata`
+(`src/server/audio_fragments.c`). Cada fragmento, salvo el último, tiene un
+número entero de muestras. Si un nodo empezara a mitad de una muestra de
+16 bits, leería los bytes corridos y analizaría ruido. El último fragmento
+se queda con lo que sobre.
+
+```bash
+make probar-fragmentos
+```
+
 ## Cliente y cifrado de WAV
 
 | Archivo | Qué hace |
