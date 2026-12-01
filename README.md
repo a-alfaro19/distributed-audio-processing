@@ -44,7 +44,7 @@ de 0 a 8:
 |---|---|---|---|---|---|---|---|---|
 | Hz | 20–60 | 60–120 | 120–250 | 250–500 | 500–1k | 1k–2k | 2k–6k | 6k–20k |
 
-⚠️ Mantener 250 Hz y 2000 Hz como bordes. La relación graves/agudos que usa
+**Importante:** Mantener 250 Hz y 2000 Hz como bordes. La relación graves/agudos que usa
 el clasificador suma las bandas que quedan completas por debajo de 250 Hz y
 por encima de 2 kHz.
 
