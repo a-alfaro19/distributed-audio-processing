@@ -2,6 +2,8 @@
 
 Sistema distribuido en C para procesamiento de audio con MPI y TCP/IP, incluyendo servidor/clúster, cliente WAV con cifrado XOR y utilidades de análisis de audio.
 
+Para probar todo el sistema en una sola PC con Linux (cliente, clúster, driver y matriz), ver [docs/prueba_flujo_completo.md](docs/prueba_flujo_completo.md).
+
 ---
 
 ## Servidor y clúster MPI (`feature/server-cluster`)
@@ -44,7 +46,7 @@ de 0 a 8:
 |---|---|---|---|---|---|---|---|---|
 | Hz | 20–60 | 60–120 | 120–250 | 250–500 | 500–1k | 1k–2k | 2k–6k | 6k–20k |
 
-⚠️ Mantener 250 Hz y 2000 Hz como bordes. La relación graves/agudos que usa
+**Importante:** Mantener 250 Hz y 2000 Hz como bordes. La relación graves/agudos que usa
 el clasificador suma las bandas que quedan completas por debajo de 250 Hz y
 por encima de 2 kHz.
 
@@ -65,6 +67,27 @@ se queda con lo que sobre.
 ```bash
 make probar-fragmentos
 ```
+
+### Un cuadro por ventana FFT
+
+Cada nodo analiza su fragmento en ventanas de 2048 muestras con 50 % de
+solapamiento, así que empieza una ventana nueva cada 1024 muestras
+(~23 ms a 44.1 kHz). Cada ventana da un cuadro: las 8 alturas de la matriz.
+
+1. Cada nodo devuelve dos cosas: un resumen (`AudioFrameResult`, para el
+   clasificador) y las alturas de todas sus ventanas (`AudioWindowFrames`).
+2. El maestro junta las alturas con `MPI_Gather` (cuántos bytes manda cada
+   nodo) y `MPI_Gatherv` (los datos), en orden de rank. Ese también es el
+   orden en el tiempo, porque el rank *i* analizó el fragmento *i*.
+3. `led_matrix_display_stream` muestra los cuadros en orden, uno cada
+   `hop / sample_rate`. Espera hasta el instante exacto de cada cuadro, así
+   el tiempo de envío por USB no se acumula y la matriz no se atrasa respecto
+   al audio. El BPM solo ajusta cómo bajan las barras entre cuadros
+   (`SET_TIMING` del firmware).
+
+**Importante:** Los pasos 1 y 2 son colectivas de MPI: maestro y trabajadores tienen que
+llamarlas en el mismo orden (`gather_window_frames` en `master.c` y
+`send_window_frames` en `worker.c`). Si no, el clúster se queda colgado.
 
 ## Cliente y cifrado de WAV
 

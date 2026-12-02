@@ -18,9 +18,9 @@ sudo apt install build-essential linux-headers-$(uname -r) usbutils mokutil lsof
 
 En Arduino IDE: placa *Raspberry Pi Pico W* (grupo *Raspberry Pi RP2040 Boards*), **Herramientas → USB Stack → Adafruit TinyUSB**. No elijas *Adafruit TinyUSB Host (native)*. Carga `src/firmware/pico_matriz/pico_matriz.ino`.
 
-✅ **Esperado:** al conectar la Pico se ve un **corazón** en la matriz. Si no aparece, el problema está en el cableado o en el firmware, no en el driver. Revisa [matriz.md](matriz.md) antes de seguir.
+**Esperado:** al conectar la Pico se ve un **corazón** en la matriz. Si no aparece, el problema está en el cableado o en el firmware, no en el driver. Revisa [matriz.md](matriz.md) antes de seguir.
 
-❌ Si la compilación falla con `#error TinyUSB is not selected`, el menú USB Stack sigue en *Pico SDK*. El IDE puede volver a esa opción al cambiar de placa: revísala antes de cada carga.
+**Problema:** Si la compilación falla con `#error TinyUSB is not selected`, el menú USB Stack sigue en *Pico SDK*. El IDE puede volver a esa opción al cambiar de placa: revísala antes de cada carga.
 
 ## 2. La Pico se ve por USB
 
@@ -29,12 +29,12 @@ lsusb -d 2e8a:4001
 lsusb -v -d 2e8a:4001 2>/dev/null | grep -E 'bInterfaceClass|bEndpointAddress'
 ```
 
-✅ **Esperado:**
+**Esperado:**
 - Una línea con `2e8a:4001` (fabricante `CE4303`, producto `Visualizador de audio 8x8`).
 - Una interfaz con `bInterfaceClass 255 Vendor Specific Class`, con un endpoint `OUT` y uno `IN`. El driver se enlaza solo a esa interfaz.
 - Las otras interfaces (CDC, clase 2 y 10) las toma `cdc_acm` y aparecen como `/dev/ttyACM0`. Es normal: **no** hay que descargar `cdc_acm`, los dos drivers conviven. Ese puerto serie además sirve para cargar firmware nuevo desde el IDE.
 
-❌ Si aparece `2e8a:f00a` (el PID por defecto del core de Arduino) o no hay interfaz de clase 255, el firmware no está cargado o se compiló con *USB Stack = Pico SDK*. Recompila con TinyUSB.
+**Problema:** Si aparece `2e8a:f00a` (el PID por defecto del core de Arduino) o no hay interfaz de clase 255, el firmware no está cargado o se compiló con *USB Stack = Pico SDK*. Recompila con TinyUSB.
 
 ## 3. Compilar el módulo y el programa de prueba
 
@@ -43,7 +43,7 @@ cd src/driver
 make
 ```
 
-✅ **Esperado:** se generan `audiousb.ko` y `test_audiousb` sin errores ni warnings en `audiousb.c` o `test_audiousb.c`.
+**Esperado:** se generan `audiousb.ko` y `test_audiousb` sin errores ni warnings en `audiousb.c` o `test_audiousb.c`.
 
 Kbuild puede mostrar avisos propios que no indican un problema del código: `pahole version differs` (instala `dwarves`), `Skipping BTF generation ... unavailability of vmlinux` y una nota sobre la versión del compilador.
 
@@ -69,7 +69,7 @@ lsmod | grep audiousb
 ls -l /dev/audiousb*
 ```
 
-✅ **Esperado:**
+**Esperado:**
 - En `dmesg`: `audiousb ...: Pico conectada: /dev/audiousbN (out=0x02 in=0x83)`.
 - `/dev/audiousbN` existe, es un dispositivo de caracteres con major 180 (`usbmisc`).
 - La primera vez que se carga un módulo propio también salen `loading out-of-tree module taints kernel` y `module verification failed: signature and/or required key missing`. Son normales con Secure Boot desactivado.
@@ -99,7 +99,7 @@ Habla con el driver por `ioctl`/`write`, sin `libaudio.a`. Sirve para aislar fal
 ./test_audiousb /dev/audiousb3     # o una ruta explícita
 ```
 
-✅ **Esperado en la matriz**, en este orden:
+**Esperado en la matriz**, en este orden:
 
 | Paso | Comando | Qué se ve |
 |---|---|---|
@@ -109,9 +109,9 @@ Habla con el driver por `ioctl`/`write`, sin `libaudio.a`. Sirve para aislar fal
 | 4 | `SET_FRAME {9,...}` | Nada cambia. El driver lo rechaza |
 | 5 | `write()` de 8 bytes `{8..1}` | Escalera que **baja** de izquierda a derecha. Aparece justo después del paso 3 y se queda al terminar |
 
-✅ **Esperado en la terminal:** solo una línea, `nivel invalido rechazado: Invalid argument (esperado)`. Cualquier otra línea (`SET_FRAME: ...`, `write: ...`) es un error.
+**Esperado en la terminal:** solo una línea, `nivel invalido rechazado: Invalid argument (esperado)`. Cualquier otra línea (`SET_FRAME: ...`, `write: ...`) es un error.
 
-❌ Si sale `open: No such file or directory`, falta el enlace `/dev/matriz8x8` (regla udev) o el módulo no se enlazó (volver al paso 4). Si sale `Permission denied`, faltan los permisos.
+**Problema:** Si sale `open: No such file or directory`, falta el enlace `/dev/matriz8x8` (regla udev) o el módulo no se enlazó (volver al paso 4). Si sale `Permission denied`, faltan los permisos.
 
 ### Pruebas manuales desde la shell
 
@@ -141,7 +141,7 @@ make probar-libaudio                 # sin hardware: valida argumentos
 make demo-matriz && ./bin/demo_matriz        # usa /dev/matriz8x8; acepta una ruta como argumento
 ```
 
-✅ **Esperado:** `probar-libaudio` termina con `Todas las pruebas pasaron.`. La demo muestra, en orden: todos los LEDs encendidos, corazón, carita y tablero de ajedrez (1,5 s cada uno). Luego un barrido que enciende los LEDs uno por uno de arriba a la izquierda a abajo a la derecha. Al final, seis ráfagas de barras que suben de golpe y **bajan despacio** (atenuación). Termina con `Demo terminada.` y la matriz apagada.
+**Esperado:** `probar-libaudio` termina con `Todas las pruebas pasaron.`. La demo muestra, en orden: todos los LEDs encendidos, corazón, carita y tablero de ajedrez (1,5 s cada uno). Luego un barrido que enciende los LEDs uno por uno de arriba a la izquierda a abajo a la derecha. Al final, seis ráfagas de barras que suben de golpe y **bajan despacio** (atenuación). Termina con `Demo terminada.` y la matriz apagada.
 
 ## 7. Desconexión en caliente
 
@@ -152,7 +152,7 @@ Comprueba que el driver no se cuelga ni deja el kernel en mal estado si la Pico 
 # desconecta el cable USB de la Pico mientras corre
 ```
 
-✅ **Esperado:**
+**Esperado:**
 - La demo termina con `<paso>: No such device` (`ENODEV`), por ejemplo `punto: No such device`. Si la desconexión cae justo durante una transferencia, el error puede ser otro (`-EPROTO`, `-ESHUTDOWN`) y queda en `dmesg` como `error en bulk OUT`. En ningún caso se cuelga.
 - En `dmesg`: `Pico desconectada`, sin `BUG`, `Oops` ni `WARNING`.
 - `/dev/audiousbN` y `/dev/matriz8x8` desaparecen. Al reconectar vuelven a aparecer (el número `N` puede cambiar, el enlace no) y `./test_audiousb` funciona de nuevo **sin** recargar el módulo.
@@ -164,9 +164,9 @@ sudo rmmod audiousb
 lsmod | grep audiousb    # sin salida
 ```
 
-✅ **Esperado:** `rmmod` termina sin error con la Pico conectada o desconectada, y `dmesg` no muestra advertencias.
+**Esperado:** `rmmod` termina sin error con la Pico conectada o desconectada, y `dmesg` no muestra advertencias.
 
-❌ `rmmod: ERROR: Module audiousb is in use` significa que algún proceso todavía tiene abierta la matriz. Búscalo con `sudo lsof /dev/audiousb*` y ciérralo antes.
+**Problema:** `rmmod: ERROR: Module audiousb is in use` significa que algún proceso todavía tiene abierta la matriz. Búscalo con `sudo lsof /dev/audiousb*` y ciérralo antes.
 
 ## Checklist rápido
 
@@ -183,10 +183,10 @@ lsmod | grep audiousb    # sin salida
 
 ## Trampas
 
-- ⚠️ **`sudo: a terminal is required to read the password`.** Pasa al ejecutar `sudo` desde una herramienta sin terminal interactiva (un IDE, un script lanzado sin TTY). Ejecuta `insmod`, `rmmod` y la regla udev en una terminal normal. Después de la regla udev, las pruebas no necesitan `sudo`.
-- ⚠️ **`insmod: ERROR: could not insert module audiousb.ko: Key was rejected by service`.** Secure Boot activo: el kernel solo carga módulos firmados. Desactiva Secure Boot en la BIOS, o firma el módulo con una clave MOK (`mokutil --import`). En una VM, lo más simple es desactivarlo.
-- ⚠️ **`insmod: ERROR: ... Invalid module format`.** El módulo se compiló contra otros headers que el kernel en ejecución (por ejemplo, después de actualizar el kernel sin reiniciar). Reinicia, o reinstala `linux-headers-$(uname -r)`, y luego `make clean && make`.
-- ⚠️ **`make` falla con `No rule to make target` o rutas cortadas.** La ruta del repo tiene espacios. Mueve el repo a una ruta sin espacios.
-- ⚠️ **En una VM (VirtualBox/VMware) la Pico no aparece en `lsusb`.** Hay que pasar el dispositivo USB a la VM (filtro USB para `2e8a:4001`). Ojo: al cargar el firmware, la Pico se re-enumera y puede volver al host. Revisa el filtro después de cada carga.
-- ⚠️ **`dmesg` muestra `error en bulk OUT (-110)`.** La Pico no está leyendo el endpoint (firmware colgado o en modo BOOTSEL). Desconecta y reconecta la Pico.
-- ⚠️ **`dmesg` se llena de mensajes `apparmor="DENIED"`.** Son de otras aplicaciones (snaps). Filtra con `sudo dmesg | grep audiousb`.
+- **`sudo: a terminal is required to read the password`.** Pasa al ejecutar `sudo` desde una herramienta sin terminal interactiva (un IDE, un script lanzado sin TTY). Ejecuta `insmod`, `rmmod` y la regla udev en una terminal normal. Después de la regla udev, las pruebas no necesitan `sudo`.
+- **`insmod: ERROR: could not insert module audiousb.ko: Key was rejected by service`.** Secure Boot activo: el kernel solo carga módulos firmados. Desactiva Secure Boot en la BIOS, o firma el módulo con una clave MOK (`mokutil --import`). En una VM, lo más simple es desactivarlo.
+- **`insmod: ERROR: ... Invalid module format`.** El módulo se compiló contra otros headers que el kernel en ejecución (por ejemplo, después de actualizar el kernel sin reiniciar). Reinicia, o reinstala `linux-headers-$(uname -r)`, y luego `make clean && make`.
+- **`make` falla con `No rule to make target` o rutas cortadas.** La ruta del repo tiene espacios. Mueve el repo a una ruta sin espacios.
+- **En una VM (VirtualBox/VMware) la Pico no aparece en `lsusb`.** Hay que pasar el dispositivo USB a la VM (filtro USB para `2e8a:4001`). Ojo: al cargar el firmware, la Pico se re-enumera y puede volver al host. Revisa el filtro después de cada carga.
+- **`dmesg` muestra `error en bulk OUT (-110)`.** La Pico no está leyendo el endpoint (firmware colgado o en modo BOOTSEL). Desconecta y reconecta la Pico.
+- **`dmesg` se llena de mensajes `apparmor="DENIED"`.** Son de otras aplicaciones (snaps). Filtra con `sudo dmesg | grep audiousb`.
