@@ -9,7 +9,7 @@ CC = mpicc
 CFLAGS = -Wall -Wextra -std=gnu99 -I../../include -I../../include/server
 
 # Linker flags
-LDFLAGS = -lfftw3 -lm
+LDFLAGS = -lfftw3 -lm -lpng
 
 # Binary output target (placed in the root bin directory)
 TARGET = ../../bin/server

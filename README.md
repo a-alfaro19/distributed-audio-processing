@@ -21,7 +21,7 @@ En otra terminal:
 ```bash
 gcc -Wall -Wextra -std=gnu99 -Iinclude dummy_client.c \
   build/lib/libcrypto.a build/lib/libcommon.a \
-  -o bin/dummy_client -lmdummy_client  -lm
+  -o bin/dummy_client -lm
 . ./.env
 ./bin/dummy_client
 ```
@@ -131,3 +131,10 @@ make libaudio          # build/lib/libaudio.a
 make probar-libaudio   # prueba sin hardware
 make demo-matriz       # bin/demo_matriz, requiere la matriz conectada
 ```
+
+Durante la reproducción del servidor, los patrones aceptados por la matriz se
+guardan como PNG en `captures/`. Las capturas se numeran en páginas de hasta 256
+cuadros para facilitar su visualización. Las imágenes representan los niveles
+objetivo enviados al driver, no la atenuación física entre refrescos. El servidor
+requiere los headers de desarrollo de libpng (`libpng-dev`) para compilar esta
+funcionalidad.

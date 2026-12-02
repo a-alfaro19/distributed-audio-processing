@@ -5,8 +5,10 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "led_matrix_display.h"
+#include "png_capture.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <time.h>
 #include <lib/libaudio.h>
 #include <common/logger.h>
@@ -132,6 +134,17 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
     size_t num_steps = (size_t)((total_samples + step_samples - 1u) / step_samples);
 
     // 5. Stream frame levels to the matrix while respecting pacing.
+    uint8_t(*captured_frames)[AUDIO_MATRIX_COLS] = NULL;
+    size_t captured_frame_count = 0;
+    if (num_steps > 0)
+    {
+        captured_frames = calloc(num_steps, sizeof(*captured_frames));
+        if (!captured_frames)
+        {
+            log_errno(LOG_LEVEL_ERROR, "MatrixDisplay", "Failed to allocate PNG capture buffer");
+        }
+    }
+
     uint8_t levels[AUDIO_MATRIX_COLS] = {0};
     for (size_t s = 0; s < num_steps; s++)
     {
@@ -156,6 +169,14 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
             }
             log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to send frame levels");
         }
+        else if (captured_frames)
+        {
+            for (int c = 0; c < AUDIO_MATRIX_COLS; c++)
+            {
+                captured_frames[captured_frame_count][c] = levels[c];
+            }
+            captured_frame_count++;
+        }
 
         if (step_us > 0)
         {
@@ -166,4 +187,18 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
     // 6. Clear LEDs and release the device handle.
     audio_matrix_clear(matrix);
     audio_matrix_close(matrix);
+
+    const char *capture_directory = getenv("LED_MATRIX_CAPTURE_DIR");
+    if (!capture_directory || capture_directory[0] == '\0')
+    {
+        capture_directory = "captures";
+    }
+
+    if (captured_frame_count > 0 &&
+        png_capture_write_frames(&captured_frames[0][0],
+                                 captured_frame_count, capture_directory) < 0)
+    {
+        log_errno(LOG_LEVEL_ERROR, "PngCapture", "Failed to save LED matrix evidence");
+    }
+    free(captured_frames);
 }
