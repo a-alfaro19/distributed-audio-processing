@@ -182,14 +182,14 @@ static double *create_hann_window(size_t window_size)
 
 /**
  * @brief Computes per-band RMS amplitudes from an FFT spectrum and maps them
- *        to normalized LED bar heights in the range [0, 5] using config settings.
+ *        to normalized LED bar heights in the range [0, AUDIO_LED_MAX_HEIGHT] using config settings.
  *
  * @param fft_out Complex frequency bins produced by an FFTW real-to-complex transform.
  * @param num_bins Total number of bins in fft_out (window_size / 2 + 1).
  * @param window_size FFT window length in samples used for frequency and amplitude scaling.
  * @param config Validated audio configuration containing band edges and RMS ceiling.
  * @param out_rms Output array receiving the RMS amplitude for each frequency band.
- * @param out_leds Output array receiving the clamped LED height [0..5] per band.
+ * @param out_leds Output array receiving the clamped LED height [0..AUDIO_LED_MAX_HEIGHT] per band.
  * @param out_centroid_hz Output pointer receiving the frame spectral centroid in Hz.
  */
 static void compute_band_rms_and_leds(const fftw_complex *fft_out, size_t num_bins,
@@ -235,7 +235,7 @@ static void compute_band_rms_and_leds(const fftw_complex *fft_out, size_t num_bi
         }
     }
 
-    // 3. Calculate band RMS, store raw band levels, and map to rounded [0..5] LED heights
+    // 3. Calculate band RMS, store raw band levels, and map to rounded [0..AUDIO_LED_MAX_HEIGHT] LED heights
     for (int b = 0; b < AUDIO_NUM_BANDS; b++)
     {
         double rms = (bin_counts[b] > 0)
@@ -243,11 +243,11 @@ static void compute_band_rms_and_leds(const fftw_complex *fft_out, size_t num_bi
                          : 0.0;
         out_rms[b] = rms;
 
-        double scaled = (rms / config->band_rms_ceiling) * 5.0;
+        double scaled = (rms / config->band_rms_ceiling) * AUDIO_LED_MAX_HEIGHT;
         if (scaled < 0.0)
             scaled = 0.0;
-        if (scaled > 5.0)
-            scaled = 5.0;
+        if (scaled > AUDIO_LED_MAX_HEIGHT)
+            scaled = AUDIO_LED_MAX_HEIGHT;
         out_leds[b] = (int)llround(scaled);
     }
 
@@ -356,7 +356,8 @@ static float estimate_bpm(TempoTracker *tracker, const double current_rms[AUDIO_
  * @param plan Pre-configured FFTW real-to-complex execution plan.
  * @param config Validated audio configuration.
  * @param tracker Pointer to initialized TempoTracker state.
- * @param last_leds Output array storing the latest [0..5] LED heights per band.
+ * @param out_heights Optional output (may be NULL) receiving AUDIO_NUM_BANDS heights
+ *                    [0..AUDIO_LED_MAX_HEIGHT] per window, in window order.
  * @param out_bpm Output pointer receiving the latest smoothed BPM estimate.
  * @param out_avg_rms Output array receiving averaged RMS amplitude per frequency band.
  * @param out_avg_overall_rms Output pointer receiving averaged global RMS across processed windows.
@@ -368,7 +369,7 @@ static size_t run_window_analysis_loop(const int16_t *samples, size_t total_samp
                                        const double *hann_window,
                                        double *in, fftw_complex *out, fftw_plan plan,
                                        const AudioFormatConfig *config, TempoTracker *tracker,
-                                       int last_leds[AUDIO_NUM_BANDS], float *out_bpm,
+                                       uint8_t *out_heights, float *out_bpm,
                                        double out_avg_rms[AUDIO_NUM_BANDS],
                                        double *out_avg_overall_rms,
                                        double *out_avg_centroid_hz)
@@ -376,6 +377,7 @@ static size_t run_window_analysis_loop(const int16_t *samples, size_t total_samp
     // 1. Initialize output bin count, per-band RMS scratch buffer, and frame counter
     const size_t num_bins = window_size / 2 + 1;
     double band_rms[AUDIO_NUM_BANDS] = {0.0};
+    int leds[AUDIO_NUM_BANDS] = {0};
     size_t frames = 0;
 
     // 2. Slide across the PCM sample stream in hop_size increments
@@ -400,12 +402,16 @@ static size_t run_window_analysis_loop(const int16_t *samples, size_t total_samp
         double frame_time_sec = (double)i / config->sample_rate;
         double frame_centroid_hz = 0.0;
         compute_band_rms_and_leds(out, num_bins, window_size, config,
-                                  band_rms, last_leds, &frame_centroid_hz);
+                                  band_rms, leds, &frame_centroid_hz);
         *out_bpm = estimate_bpm(tracker, band_rms, frame_time_sec, config);
 
         for (int b = 0; b < AUDIO_NUM_BANDS; b++)
         {
             rms_acc[b] += band_rms[b];
+            if (out_heights)
+            {
+                out_heights[frames * AUDIO_NUM_BANDS + (size_t)b] = (uint8_t)leds[b];
+            }
         }
         overall_rms_acc += sqrt(frame_sample_sq_sum / (double)window_size);
         centroid_acc += frame_centroid_hz;
@@ -453,7 +459,6 @@ static void reset_summary_defaults(AudioFrameResult *results, float default_bpm)
 
     for (int b = 0; b < AUDIO_NUM_BANDS; b++)
     {
-        results->led_heights[b] = 0;
         results->band_rms[b] = 0.0;
     }
     results->bpm = default_bpm;
@@ -463,10 +468,23 @@ static void reset_summary_defaults(AudioFrameResult *results, float default_bpm)
     results->frames_processed = 0;
 }
 
+size_t audio_hop_size(const AudioFormatConfig *config)
+{
+    size_t hop_size = (size_t)((double)config->fft_window_size * (1.0 - config->overlap_ratio));
+    return (hop_size > 0) ? hop_size : 1;
+}
+
 int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
                         const AudioFormatConfig *config,
-                        AudioFrameResult *out_results)
+                        AudioFrameResult *out_results,
+                        AudioWindowFrames *out_frames)
 {
+    if (out_frames)
+    {
+        out_frames->heights = NULL;
+        out_frames->num_windows = 0;
+    }
+
     // 1. Validate buffer, byte count, and loaded configuration
     if (!pcm_buffer || num_bytes == 0 || !config)
     {
@@ -482,11 +500,7 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
 
     // 3. Configure FFT window size and hop size from audio.config
     size_t window_size = config->fft_window_size;
-    size_t hop_size = (size_t)((double)window_size * (1.0 - config->overlap_ratio));
-    if (hop_size == 0)
-    {
-        hop_size = 1;
-    }
+    size_t hop_size = audio_hop_size(config);
 
     // 4. Ensure the buffer contains enough samples to fill at least one FFT window
     if (total_samples < window_size)
@@ -528,8 +542,23 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
         return -1;
     }
 
-    // 8. Execute sliding-window FFT analysis, LED mapping, BPM estimation, and populate results
-    int leds[AUDIO_NUM_BANDS] = {0};
+    // 8. Allocate one row of LED heights per sliding window if the caller wants them
+    uint8_t *heights = NULL;
+    size_t num_windows = (total_samples - window_size) / hop_size + 1;
+    if (out_frames)
+    {
+        heights = (uint8_t *)calloc(num_windows * AUDIO_NUM_BANDS, sizeof(uint8_t));
+        if (!heights)
+        {
+            log_errno(LOG_LEVEL_ERROR, "AudioProcessor", "Failed to allocate per-window LED heights");
+            free_tempo_tracker(&tracker);
+            free(hann_window);
+            free_fft_resources(in, out, plan);
+            return -1;
+        }
+    }
+
+    // 9. Execute sliding-window FFT analysis, LED mapping, BPM estimation, and populate results
     double avg_band_rms[AUDIO_NUM_BANDS] = {0.0};
     double avg_overall_rms = 0.0;
     double avg_centroid_hz = 0.0;
@@ -537,25 +566,36 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
 
     size_t frames = run_window_analysis_loop(samples, total_samples, window_size, hop_size,
                                              hann_window, in, out, plan, config,
-                                             &tracker, leds, &bpm,
+                                             &tracker, heights, &bpm,
                                              avg_band_rms, &avg_overall_rms, &avg_centroid_hz);
 
-    // 9. Save results
+    // 10. Save results
+    if (out_frames)
+    {
+        out_frames->heights = heights;
+        out_frames->num_windows = frames;
+    }
+
     if (out_results)
     {
         double low_energy = 0.0;
         double high_energy = 0.0;
 
+        const double *edges = config->band_edges_hz;
         for (int b = 0; b < AUDIO_NUM_BANDS; b++)
         {
-            out_results->led_heights[b] = leds[b];
             out_results->band_rms[b] = (frames > 0) ? avg_band_rms[b] : 0.0;
-        }
 
-        low_energy = (out_results->band_rms[0] * out_results->band_rms[0]) +
-                     (out_results->band_rms[1] * out_results->band_rms[1]);
-        high_energy = (out_results->band_rms[3] * out_results->band_rms[3]) +
-                      (out_results->band_rms[4] * out_results->band_rms[4]);
+            double energy = out_results->band_rms[b] * out_results->band_rms[b];
+            if (edges[b + 1] <= AUDIO_LOW_BANDS_MAX_HZ)
+            {
+                low_energy += energy;
+            }
+            else if (edges[b] >= AUDIO_HIGH_BANDS_MIN_HZ)
+            {
+                high_energy += energy;
+            }
+        }
 
         out_results->bpm = bpm;
         out_results->overall_rms = (frames > 0) ? avg_overall_rms : 0.0;
@@ -566,7 +606,7 @@ int process_audio_chunk(const uint8_t *pcm_buffer, size_t num_bytes,
         out_results->frames_processed = frames;
     }
 
-    // 10. Clean up tempo tracker, Hann window, and FFTW resources
+    // 11. Clean up tempo tracker, Hann window, and FFTW resources
     free_tempo_tracker(&tracker);
     free(hann_window);
     free_fft_resources(in, out, plan);

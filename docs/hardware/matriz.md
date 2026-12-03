@@ -84,8 +84,8 @@ Se enlaza con `build/lib/libaudio.a` (`make libaudio`). Formato del patrón: `ro
 
 ## Trampas
 
-- ⚠️ **El driver nunca detecta la Pico (no aparece `/dev/audiousbN`).** Pasa si el firmware se compiló con *USB Stack = Pico SDK*: así la Pico no expone la interfaz vendor (clase 0xFF) que busca el driver. Recompila con **Adafruit TinyUSB**.
-- ⚠️ **También aparece `/dev/ttyACM0`.** Es normal: el dispositivo es compuesto (serial CDC + vendor). El puerto serial se conserva para poder volver a cargar el firmware desde el IDE. Si la carga falla, mantén presionado BOOTSEL al conectar la Pico.
-- 🚫 **No alimentes el módulo desde el pin 3V3.** El MAX7219 necesita entre 4 y 5.5 V, y el regulador de 3.3 V de la Pico solo da unos 300 mA. Usa VBUS.
-- ⚠️ **La matriz muestra puntos al azar o no responde.** El MAX7219 pide al menos 3.5 V en alto y la Pico saca 3.3 V. Casi siempre funciona igual, pero con cables largos o ruidosos falla. Acorta los cables de señal o pon un 74AHCT125 alimentado a 5 V en DIN, CLK y CS.
-- ⚠️ **`Permission denied` al abrir la matriz, o no existe `/dev/matriz8x8`.** Falta la regla udev del paso 4. `mpirun` no corre como root.
+- **El driver nunca detecta la Pico (no aparece `/dev/audiousbN`).** Pasa si el firmware se compiló con *USB Stack = Pico SDK*: así la Pico no expone la interfaz vendor (clase 0xFF) que busca el driver. Recompila con **Adafruit TinyUSB**.
+- **También aparece `/dev/ttyACM0`.** Es normal: el dispositivo es compuesto (serial CDC + vendor). El puerto serial se conserva para poder volver a cargar el firmware desde el IDE. Si la carga falla, mantén presionado BOOTSEL al conectar la Pico.
+- **Peligro: no alimentes el módulo desde el pin 3V3.** El MAX7219 necesita entre 4 y 5.5 V, y el regulador de 3.3 V de la Pico solo da unos 300 mA. Usa VBUS.
+- **La matriz muestra puntos al azar o no responde.** El MAX7219 pide al menos 3.5 V en alto y la Pico saca 3.3 V. Casi siempre funciona igual, pero con cables largos o ruidosos falla. Acorta los cables de señal o pon un 74AHCT125 alimentado a 5 V en DIN, CLK y CS.
+- **`Permission denied` al abrir la matriz, o no existe `/dev/matriz8x8`.** Falta la regla udev del paso 4. `mpirun` no corre como root.

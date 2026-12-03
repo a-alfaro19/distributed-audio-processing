@@ -13,6 +13,11 @@
 #include <lib/libaudio.h>
 #include <common/logger.h>
 
+_Static_assert(AUDIO_NUM_BANDS == AUDIO_MATRIX_COLS, "one frequency band per matrix column");
+_Static_assert(AUDIO_LED_MAX_HEIGHT == AUDIO_MATRIX_ROWS, "LED heights must span the matrix rows");
+
+#define NSEC_PER_SEC 1000000000LL
+
 /**
  * @brief Sleeps until an absolute CLOCK_MONOTONIC deadline.
  *
@@ -123,7 +128,12 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
         return;
     }
 
-    // 1. Open the 8x8 LED matrix handle.
+    // 1. One frame per FFT window: a new window starts every hop_size samples.
+    long long frame_period_ns = (long long)((double)audio_hop_size(audio_cfg) * 1e9 / audio_cfg->sample_rate);
+    log_msg(LOG_LEVEL_INFO, "MatrixDisplay", "Playing %zu frames, one every %.1f ms",
+            frames->num_windows, (double)frame_period_ns / 1e6);
+
+    // 2. Open the 8x8 LED matrix handle.
     audio_matrix *matrix = audio_matrix_open(NULL);
     if (!matrix)
     {
@@ -131,7 +141,7 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
         return;
     }
 
-    // 2. Configure hardware animation timing and bar decay.
+    // 3. The tempo drives how the bars fall between frames (firmware-side decay).
     unsigned refresh_ms = clamp_refresh_ms(stats->refresh_interval_ms, stats->global_bpm);
     uint8_t decay = clamp_decay_u8(stats->decay_per_step);
     if (audio_matrix_set_timing(matrix, refresh_ms, decay) != 0)
@@ -148,12 +158,11 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
         ((total_samples % sample_rate) * 1000000ULL) / sample_rate;
     uint64_t target_step_us = 50000ULL;
 
-    if (stats->global_bpm > 1.0)
+    uint8_t levels[AUDIO_MATRIX_COLS];
+    for (size_t w = 0; w < frames->num_windows; w++)
     {
-        // Use 4 subdivisions per beat to follow the estimated tempo.
-        double beat_us = (60.0 * 1000000.0) / stats->global_bpm;
-        uint64_t bpm_step_us = (uint64_t)(beat_us / 4.0);
-        if (bpm_step_us > 0)
+        const uint8_t *heights = &frames->heights[w * AUDIO_NUM_BANDS];
+        for (int c = 0; c < AUDIO_MATRIX_COLS; c++)
         {
             target_step_us = bpm_step_us;
         }
@@ -237,7 +246,7 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
         }
     }
 
-    // 6. Clear LEDs and release the device handle.
+    // 5. Clear LEDs and release the device handle.
     audio_matrix_clear(matrix);
     audio_matrix_close(matrix);
 

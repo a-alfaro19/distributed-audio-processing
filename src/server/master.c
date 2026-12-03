@@ -18,6 +18,7 @@
 #include "audio_config.h"
 #include "audio_processor.h"
 #include "audio_classifier.h"
+#include "audio_fragments.h"
 #include "led_matrix_display.h"
 #include "wav_reconstruction.h"
 #include "alsa_playback.h"
@@ -179,61 +180,6 @@ static int read_audio_stream(int client_fd, const uint8_t *key, size_t key_len,
 }
 
 /**
- * @brief Calculates chunk sizes, buffer displacements, and global XOR offsets for workers.
- *
- * @param total_size Total size of the audio payload in bytes.
- * @param num_workers Number of worker processes.
- * @param out_sendcounts Pointer to store the allocated array of chunk sizes.
- * @param out_displs Pointer to store the allocated array of buffer displacements.
- * @param out_offsets Pointer to store the allocated array of global XOR offsets.
- * @return int 0 on success, or -1 on failure.
- */
-static int calculate_fragments_metadata(uint64_t total_size, int num_workers,
-                                        int **out_sendcounts, int **out_displs, uint64_t **out_offsets)
-{
-    if (num_workers <= 0 || total_size == 0)
-    {
-        return -1;
-    }
-
-    // Allocate memory arrays for MPI distribution metadata
-    int *sendcounts = (int *)malloc(num_workers * sizeof(int));
-    int *displs = (int *)malloc(num_workers * sizeof(int));
-    uint64_t *offsets = (uint64_t *)malloc(num_workers * sizeof(uint64_t));
-
-    if (!sendcounts || !displs || !offsets)
-    {
-        free(sendcounts);
-        free(displs);
-        free(offsets);
-        return -1;
-    }
-
-    // Compute base chunk distribution metrics
-    uint64_t base_chunk = total_size / num_workers;
-    uint64_t remainder = total_size % num_workers;
-    uint64_t current_offset = HEADER_SIZE;
-
-    // Populate chunk sizes, buffer displacements, and global XOR stream offsets per node
-    for (int i = 0; i < num_workers; i++)
-    {
-        // The last worker absorbs any remaining bytes
-        sendcounts[i] = (int)(base_chunk + (i == num_workers - 1 ? remainder : 0));
-
-        displs[i] = (int)(current_offset - HEADER_SIZE);
-        offsets[i] = current_offset;
-
-        // Advance the offset for the next node's chunk
-        current_offset += sendcounts[i];
-    }
-
-    *out_sendcounts = sendcounts;
-    *out_displs = displs;
-    *out_offsets = offsets;
-    return 0;
-}
-
-/**
  * @brief Distributes chunk sizes, global XOR offsets, and ciphered audio fragments
  *        to all cluster nodes (including the master) using MPI collective operations.
  *
@@ -295,6 +241,7 @@ static int distribute_audio_work(const uint8_t *audio_buffer, const char *xor_ke
  * @param global_offset    Global XOR stream offset for this chunk.
  * @param processor_config Audio format and DSP configuration.
  * @param out_result       Output structure receiving the local audio analysis results.
+ * @param out_frames       Output receiving the LED heights of every local window.
  * @return int 0 on success, or -1 on decryption or processing failure.
  */
 static int process_local_audio_chunk(uint8_t *chunk,
@@ -303,9 +250,11 @@ static int process_local_audio_chunk(uint8_t *chunk,
                                      size_t key_len,
                                      uint64_t global_offset,
                                      const AudioFormatConfig *processor_config,
-                                     AudioFrameResult *out_result)
+                                     AudioFrameResult *out_result,
+                                     AudioWindowFrames *out_frames)
 {
-    if (!chunk || chunk_size <= 0 || !xor_key || key_len == 0 || !processor_config || !out_result)
+    if (!chunk || chunk_size <= 0 || !xor_key || key_len == 0 || !processor_config || !out_result ||
+        !out_frames)
     {
         return -1;
     }
@@ -317,9 +266,9 @@ static int process_local_audio_chunk(uint8_t *chunk,
         return -1;
     }
 
-    // 2. Run FFT, 5-band LED mapping, and BPM estimation
+    // 2. Run FFT, 8-band LED mapping, and BPM estimation
     memset(out_result, 0, sizeof(*out_result));
-    if (process_audio_chunk(chunk, (size_t)chunk_size, processor_config, out_result) < 0)
+    if (process_audio_chunk(chunk, (size_t)chunk_size, processor_config, out_result, out_frames) < 0)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Audio processing failed.");
         return -1;
@@ -567,8 +516,9 @@ void run_master_node(int size)
 
     // 6. Process local audio chunk
     AudioFrameResult local_results = {0};
+    AudioWindowFrames local_frames = {0};
     if (process_local_audio_chunk(my_chunk, my_chunk_size, (const uint8_t *)xor_key, key_len,
-                                  my_global_offset, &audio_cfg, &local_results) < 0)
+                                  my_global_offset, &audio_cfg, &local_results, &local_frames) < 0)
     {
         // Cleanup resources
         cleanup_master_resources(all_results, my_chunk, sendcounts, displs,

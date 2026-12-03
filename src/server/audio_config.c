@@ -209,7 +209,7 @@ static void init_default_audio_config(AudioFormatConfig *config)
     config->overlap_ratio = 0.50;
 
     static const double default_edges[AUDIO_NUM_BANDS + 1] = {
-        20.0, 60.0, 250.0, 2000.0, 4000.0, 20000.0};
+        20.0, 60.0, 120.0, 250.0, 500.0, 1000.0, 2000.0, 6000.0, 20000.0};
     for (int i = 0; i <= AUDIO_NUM_BANDS; i++)
     {
         config->band_edges_hz[i] = default_edges[i];

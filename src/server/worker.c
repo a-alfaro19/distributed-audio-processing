@@ -127,6 +127,29 @@ static int send_audio_results(const AudioFrameResult *local_result)
                       0, MPI_COMM_WORLD);
 }
 
+/**
+ * @brief Sends the worker's per-window LED heights to the master (rank 0).
+ *
+ * Mirrors gather_window_frames() in master.c: an MPI_Gather of the byte
+ * count followed by an MPI_Gatherv of the heights.
+ *
+ * @param frames Per-window heights computed by this worker.
+ * @return int MPI_SUCCESS on success, or an MPI error code on failure.
+ */
+static int send_window_frames(const AudioWindowFrames *frames)
+{
+    int bytes = (int)(frames->num_windows * AUDIO_NUM_BANDS);
+    int err = MPI_Gather(&bytes, 1, MPI_INT, NULL, 0, MPI_INT, 0, MPI_COMM_WORLD);
+    if (err != MPI_SUCCESS)
+    {
+        return err;
+    }
+
+    return MPI_Gatherv(frames->heights, bytes, MPI_BYTE,
+                       NULL, NULL, NULL, MPI_BYTE,
+                       0, MPI_COMM_WORLD);
+}
+
 void run_worker_node(int rank)
 {
     // 1. Receive broadcasted audio configuration
@@ -164,9 +187,10 @@ void run_worker_node(int rank)
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // 4 Run FFT, 5-band LED mapping, and BPM estimation
+    // 4 Run FFT, 8-band LED mapping, and BPM estimation
     AudioFrameResult results = {0};
-    if (process_audio_chunk(my_chunk, (size_t)my_chunk_size, &audio_cfg, &results) < 0)
+    AudioWindowFrames frames = {0};
+    if (process_audio_chunk(my_chunk, (size_t)my_chunk_size, &audio_cfg, &results, &frames) < 0)
     {
         log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Audio processing failed", rank);
         free(my_chunk);
@@ -174,8 +198,8 @@ void run_worker_node(int rank)
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // 5. Send results to master
-    if (send_audio_results(&results) != MPI_SUCCESS)
+    // 5. Send results to master: the summary, then the heights of every window
+    if (send_audio_results(&results) != MPI_SUCCESS || send_window_frames(&frames) != MPI_SUCCESS)
     {
         log_msg(LOG_LEVEL_ERROR, "Worker", "Rank %d: Failed to gather audio result to master", rank);
         free(my_chunk);
@@ -184,6 +208,7 @@ void run_worker_node(int rank)
     }
 
     // 6. Clean resources
+    free(frames.heights);
     free(my_chunk);
     free(xor_key);
 }
