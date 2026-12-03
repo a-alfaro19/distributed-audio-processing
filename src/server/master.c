@@ -2,12 +2,15 @@
 // Master Node Control Logic Implementation
 // ==========================================
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <mpi.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <string.h>
-#include <inttypes.h>
+#include <pthread.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <common/logger.h>
 #include "master.h"
@@ -17,11 +20,89 @@
 #include "audio_classifier.h"
 #include "audio_fragments.h"
 #include "led_matrix_display.h"
+#include "wav_reconstruction.h"
+#include "alsa_playback.h"
 #include <common/byte_utils.h>
 #include <crypto/cifrado.h>
 
 #define PORT 8080
 #define HEADER_SIZE 8
+
+typedef struct
+{
+    const char *wav_path;
+    const WavPcmInfo *wav_info;
+    const struct timespec *start_time;
+    int result;
+} AudioPlaybackTask;
+
+/**
+ * @brief Runs blocking ALSA playback on a separate thread.
+ *
+ * @param argument Pointer to the playback task configuration.
+ * @return NULL after playback finishes.
+ */
+static void *run_audio_playback(void *argument)
+{
+    AudioPlaybackTask *task = argument;
+    task->result = alsa_playback_play_wav(task->wav_path, task->wav_info,
+                                          task->start_time);
+    return NULL;
+}
+
+/**
+ * @brief Calculates a shared monotonic start timestamp one second ahead.
+ *
+ * @param out_start_time Receives the playback start timestamp.
+ * @return 0 on success, or -1 if the monotonic clock cannot be read.
+ */
+static int get_synchronized_start_time(struct timespec *out_start_time)
+{
+    if (clock_gettime(CLOCK_MONOTONIC, out_start_time) < 0)
+    {
+        return -1;
+    }
+    out_start_time->tv_sec += 1;
+    return 0;
+}
+
+/**
+ * @brief Releases resources owned by the master audio-processing request.
+ *
+ * @param all_results Gathered results buffer, if allocated.
+ * @param my_chunk Local encrypted audio chunk, if allocated.
+ * @param sendcounts MPI chunk-size array, if allocated.
+ * @param displs MPI buffer-displacement array, if allocated.
+ * @param offsets Global XOR-offset array, if allocated.
+ * @param audio_buffer Encrypted audio buffer, if allocated.
+ * @param client_fd Client socket descriptor, or a negative value if unopened.
+ * @param server_fd Server socket descriptor, or a negative value if unopened.
+ */
+static void cleanup_master_resources(AudioFrameResult *all_results,
+                                     uint8_t *my_chunk,
+                                     int *sendcounts,
+                                     int *displs,
+                                     uint64_t *offsets,
+                                     uint8_t *audio_buffer,
+                                     int client_fd,
+                                     int server_fd)
+{
+    free(all_results);
+    free(my_chunk);
+    free(sendcounts);
+    free(displs);
+    free(offsets);
+    free(audio_buffer);
+
+    if (client_fd >= 0 && close(client_fd) < 0)
+    {
+        log_errno(LOG_LEVEL_WARN, "Master", "Failed to close client socket");
+    }
+    if (server_fd >= 0 && close(server_fd) < 0)
+    {
+        log_errno(LOG_LEVEL_WARN, "Master", "Failed to close server socket");
+    }
+}
 
 /**
  * @brief Sends the audio configuration from the master to all MPI ranks.
@@ -240,76 +321,128 @@ int gather_audio_results(const AudioFrameResult *local_result,
 }
 
 /**
- * @brief Collects the per-window LED heights of every rank into one array on
- *        the master, concatenated in rank order (which is also time order,
- *        since rank i analyzed the i-th chunk of the audio).
+ * @brief Reconstructs the received WAV in the configured capture directory.
  *
- * All ranks must participate: an MPI_Gather of the byte counts followed by an
- * MPI_Gatherv of the heights (see send_window_frames() in worker.c).
- *
- * @param local_frames Master rank's own per-window heights.
- * @param cluster_size Total number of MPI processes in MPI_COMM_WORLD.
- * @param out_all Receives the concatenated heights; the caller frees heights.
- * @return int MPI_SUCCESS on success, or an MPI error code on failure.
+ * @param encrypted_bytes Encrypted WAV bytes received from the client.
+ * @param byte_count Number of bytes in @p encrypted_bytes.
+ * @param key XOR key used by the client.
+ * @param key_length Number of bytes in @p key.
+ * @param wav_path Buffer that receives the generated WAV path.
+ * @param wav_path_capacity Capacity of @p wav_path in bytes.
+ * @param out_wav_info Receives the WAV PCM metadata.
+ * @return 0 on success, or -1 on failure.
  */
-static int gather_window_frames(const AudioWindowFrames *local_frames,
-                                int cluster_size,
-                                AudioWindowFrames *out_all)
+static int reconstruct_received_wav(const uint8_t *encrypted_bytes,
+                                    size_t byte_count,
+                                    const uint8_t *key,
+                                    size_t key_length,
+                                    char *wav_path,
+                                    size_t wav_path_capacity,
+                                    WavPcmInfo *out_wav_info)
 {
-    int local_bytes = (int)(local_frames->num_windows * AUDIO_NUM_BANDS);
-    int *counts = (int *)calloc((size_t)cluster_size, sizeof(int));
-    int *displs = (int *)calloc((size_t)cluster_size, sizeof(int));
-    if (!counts || !displs)
+    // Read output directory from env
+    const char *capture_directory = getenv("LED_MATRIX_CAPTURE_DIR");
+    if (!capture_directory || capture_directory[0] == '\0')
     {
-        free(counts);
-        free(displs);
-        return MPI_ERR_NO_MEM;
+        capture_directory = "captures";
     }
 
-    // 1. Learn how many height bytes each rank will send.
-    int err = MPI_Gather(&local_bytes, 1, MPI_INT, counts, 1, MPI_INT, 0, MPI_COMM_WORLD);
-    if (err != MPI_SUCCESS)
+    return wav_reconstruction_create(encrypted_bytes, byte_count,
+                                     key, key_length, HEADER_SIZE,
+                                     capture_directory, wav_path,
+                                     wav_path_capacity, out_wav_info);
+}
+
+/**
+ * @brief Plays a WAV file while displaying its results on the LED matrix.
+ *
+ * @param wav_path Path to the reconstructed WAV file.
+ * @param wav_info Parsed WAV PCM information.
+ * @param audio_cfg Audio processing configuration.
+ * @param stats Consolidated audio statistics.
+ * @param results Audio analysis results in rank order.
+ * @param num_results Number of entries in @p results.
+ * @return 0 on success, or -1 if audio playback fails.
+ */
+static int play_wav_with_matrix(const char *wav_path,
+                                const WavPcmInfo *wav_info,
+                                const AudioFormatConfig *audio_cfg,
+                                const GlobalAudioStats *stats,
+                                const AudioFrameResult *results,
+                                int num_results)
+{
+    // 1. Calculate start time to synchronized audio play && matrix led display
+    struct timespec synchronized_start;
+    const struct timespec *start_time = NULL;
+    if (get_synchronized_start_time(&synchronized_start) == 0)
     {
-        free(counts);
-        free(displs);
-        return err;
+        start_time = &synchronized_start;
+    }
+    else
+    {
+        log_errno(LOG_LEVEL_WARN, "Master",
+                  "Failed to schedule synchronized audio and matrix playback");
     }
 
-    // 2. Place each rank's windows right after the previous rank's.
-    size_t total_bytes = 0;
-    for (int i = 0; i < cluster_size; i++)
+    // 2. Start playback task
+    AudioPlaybackTask playback_task = {
+        .wav_path = wav_path,
+        .wav_info = wav_info,
+        .start_time = start_time,
+        .result = -1};
+    pthread_t playback_thread;
+    int thread_error = pthread_create(&playback_thread, NULL,
+                                      run_audio_playback,
+                                      &playback_task);
+    if (thread_error != 0)
     {
-        displs[i] = (int)total_bytes;
-        total_bytes += (size_t)counts[i];
+        log_msg(LOG_LEVEL_ERROR, "Master",
+                "Failed to create ALSA playback thread: %s",
+                strerror(thread_error));
+        led_matrix_display_stream(audio_cfg, stats, results, num_results,
+                                  wav_info->data_size, wav_info->sample_rate,
+                                  wav_info->block_align, NULL);
+        return -1;
     }
 
-    uint8_t *all_heights = (uint8_t *)malloc(total_bytes > 0 ? total_bytes : 1);
-    if (!all_heights)
+    // 3. Start display task
+    led_matrix_display_stream(audio_cfg, stats, results, num_results,
+                              wav_info->data_size, wav_info->sample_rate,
+                              wav_info->block_align, start_time);
+
+    // 4. Finish both tasks
+    int join_error = pthread_join(playback_thread, NULL);
+    if (join_error != 0)
     {
-        free(counts);
-        free(displs);
-        return MPI_ERR_NO_MEM;
+        log_msg(LOG_LEVEL_ERROR, "Master",
+                "Failed to join ALSA playback thread: %s",
+                strerror(join_error));
+        return -1;
+    }
+    if (playback_task.result < 0)
+    {
+        log_msg(LOG_LEVEL_WARN, "Master",
+                "ALSA playback failed; see AlsaPlayback log for details");
+        return -1;
     }
 
-    // 3. Receive every rank's heights in rank order.
-    err = MPI_Gatherv(local_frames->heights, local_bytes, MPI_BYTE,
-                      all_heights, counts, displs, MPI_BYTE,
-                      0, MPI_COMM_WORLD);
-    free(counts);
-    free(displs);
-    if (err != MPI_SUCCESS)
-    {
-        free(all_heights);
-        return err;
-    }
-
-    out_all->heights = all_heights;
-    out_all->num_windows = total_bytes / AUDIO_NUM_BANDS;
-    return MPI_SUCCESS;
+    return 0;
 }
 
 void run_master_node(int size)
 {
+    int server_fd = -1;
+    int client_fd = -1;
+    uint8_t *audio_buffer = NULL;
+    uint64_t audio_file_size = 0;
+    int *sendcounts = NULL;
+    int *displs = NULL;
+    uint64_t *offsets = NULL;
+    uint8_t *my_chunk = NULL;
+    int my_chunk_size = 0;
+    uint64_t my_global_offset = 0;
+    AudioFrameResult *all_results = NULL;
+
     // 1. Load audio processor configuration and broadcast to workers
     AudioFormatConfig audio_cfg;
     if (load_audio_config(&audio_cfg) < 0)
@@ -327,13 +460,13 @@ void run_master_node(int size)
     const char *xor_key = getenv("AUDIO_XOR_KEY");
     if (xor_key == NULL || *xor_key == '\0')
     {
-        log_msg(LOG_LEVEL_ERROR, "Master", "Failed to retrieve XOR encryption key (AUDIO_XOR_KEY is not set).");
+        log_msg(LOG_LEVEL_ERROR, "Master",
+                "Failed to retrieve XOR encryption key (AUDIO_XOR_KEY is not set).");
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
     size_t key_len = strlen(xor_key);
 
     // 3. Initialize the TCP server && accept incoming connection from client
-    int server_fd, client_fd;
     server_fd = init_tcp_server(PORT);
     if (server_fd < 0)
     {
@@ -343,49 +476,41 @@ void run_master_node(int size)
     client_fd = accept_client_connection(server_fd);
     if (client_fd < 0)
     {
-        close(server_fd);
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
     // 4. Read audio stream from client && fragment in chunks
-    uint8_t *audio_buffer = NULL;
-    uint64_t audio_file_size = 0;
     if (read_audio_stream(client_fd, (const uint8_t *)xor_key, key_len,
                           &audio_buffer, &audio_file_size) < 0)
     {
-        close(client_fd);
-        close(server_fd);
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    int *sendcounts = NULL;
-    int *displs = NULL;
-    uint64_t *offsets = NULL;
-    size_t bytes_per_sample = (size_t)(audio_cfg.bits_per_sample / 8) * (size_t)audio_cfg.channels;
-    if (calculate_fragments_metadata(audio_file_size, size, bytes_per_sample, HEADER_SIZE,
-                                     &sendcounts, &displs, &offsets) < 0)
+    if (calculate_fragments_metadata(audio_file_size, size, &sendcounts, &displs, &offsets) < 0)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Failed to calculate fragments metadata.");
-        free(audio_buffer);
-        close(client_fd);
-        close(server_fd);
+
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
     // 5. Distribute work among the workers
-    uint8_t *my_chunk = NULL;
-    int my_chunk_size = 0;
-    uint64_t my_global_offset = 0;
     if (distribute_audio_work(audio_buffer, xor_key, key_len, sendcounts, displs, offsets,
                               &my_chunk, &my_chunk_size, &my_global_offset) < 0)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Failed to distribute audio work.");
-        free(sendcounts);
-        free(displs);
-        free(offsets);
-        free(audio_buffer);
-        close(client_fd);
-        close(server_fd);
+
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
@@ -395,60 +520,80 @@ void run_master_node(int size)
     if (process_local_audio_chunk(my_chunk, my_chunk_size, (const uint8_t *)xor_key, key_len,
                                   my_global_offset, &audio_cfg, &local_results, &local_frames) < 0)
     {
-        free(my_chunk);
-        free(sendcounts);
-        free(displs);
-        free(offsets);
-        free(audio_buffer);
-        close(client_fd);
-        close(server_fd);
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // 7. Gather results from workers: one summary per node, then the heights of every window
-    AudioFrameResult *all_results = NULL;
-    AudioWindowFrames all_frames = {0};
-    if (gather_audio_results(&local_results, size, &all_results) != MPI_SUCCESS ||
-        gather_window_frames(&local_frames, size, &all_frames) != MPI_SUCCESS)
+    // 7. Gather results from workers
+    if (gather_audio_results(&local_results, size, &all_results) != MPI_SUCCESS)
     {
         log_msg(LOG_LEVEL_ERROR, "Master", "Failed to collect results from cluster nodes.");
-        free(my_chunk);
-        free(sendcounts);
-        free(displs);
-        free(offsets);
-        free(audio_buffer);
-        close(client_fd);
-        close(server_fd);
+
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // 11. Classify audio and calculate stats
+    // 8. Classify audio and calculate stats
     GlobalAudioStats global_stats;
-    if (consolidate_audio_stats(all_results, size, &audio_cfg, &global_stats) == 0)
+    if (consolidate_audio_stats(all_results, size, &audio_cfg, &global_stats) < 0)
     {
-        log_msg(LOG_LEVEL_INFO, "Master",
-                "Summary | Class: %s | BPM: %.1f | RMS: %.4f | Centroid: %.1f Hz | "
-                "Refresh: %.1f ms | Decay: %.2f",
-                global_stats.label,
-                global_stats.global_bpm,
-                global_stats.weighted_overall_rms,
-                global_stats.weighted_spectral_centroid_hz,
-                global_stats.refresh_interval_ms,
-                global_stats.decay_per_step);
+        log_msg(LOG_LEVEL_ERROR, "Master", "Failed to consolidate audio statistics.");
 
-        // 12. Real-time matrix playback loop
-        led_matrix_display_stream(&audio_cfg, &global_stats, &all_frames);
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
+        return;
     }
 
-    // 10. Clean up resources
-    free(all_frames.heights);
-    free(local_frames.heights);
-    free(all_results);
-    free(my_chunk);
-    free(sendcounts);
-    free(displs);
-    free(offsets);
-    free(audio_buffer);
-    close(client_fd);
-    close(server_fd);
+    // Print on terminal
+    log_msg(LOG_LEVEL_INFO, "Master",
+            "Summary | Class: %s | BPM: %.1f | RMS: %.4f | Centroid: %.1f Hz | "
+            "Refresh: %.1f ms | Decay: %.2f",
+            global_stats.label,
+            global_stats.global_bpm,
+            global_stats.weighted_overall_rms,
+            global_stats.weighted_spectral_centroid_hz,
+            global_stats.refresh_interval_ms,
+            global_stats.decay_per_step);
+
+    // 9. Reconstruct the received WAV
+    char wav_path[512];
+    WavPcmInfo wav_info;
+    if (reconstruct_received_wav(audio_buffer, (size_t)audio_file_size,
+                                 (const uint8_t *)xor_key, key_len,
+                                 wav_path, sizeof(wav_path), &wav_info) < 0)
+    {
+        log_errno(LOG_LEVEL_ERROR, "Master",
+                  "Failed to reconstruct received WAV; playing matrix without audio");
+        uint16_t configured_block_align =
+            (uint16_t)(((size_t)audio_cfg.bits_per_sample / 8u) *
+                       (size_t)audio_cfg.channels);
+
+        // Show results on led matrix
+        led_matrix_display_stream(&audio_cfg, &global_stats,
+                                  all_results, size, audio_file_size,
+                                  (uint32_t)audio_cfg.sample_rate,
+                                  configured_block_align, NULL);
+
+        // Cleanup resources
+        cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                                 offsets, audio_buffer, client_fd, server_fd);
+        return;
+    }
+
+    // 10. Play audio and matrix frames together.
+    if (play_wav_with_matrix(wav_path, &wav_info, &audio_cfg,
+                             &global_stats, all_results, size) < 0)
+    {
+        log_msg(LOG_LEVEL_WARN, "Master",
+                "Audio and matrix playback did not complete successfully");
+    }
+
+    // 11. Cleanup resources.
+    cleanup_master_resources(all_results, my_chunk, sendcounts, displs,
+                             offsets, audio_buffer, client_fd, server_fd);
 }

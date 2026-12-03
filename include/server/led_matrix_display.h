@@ -5,6 +5,8 @@
 #ifndef LED_MATRIX_DISPLAY_H
 #define LED_MATRIX_DISPLAY_H
 
+#include <stdint.h>
+#include <time.h>
 #include "audio_config.h"
 #include "audio_processor.h"
 #include "audio_classifier.h"
