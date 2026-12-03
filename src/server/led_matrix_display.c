@@ -14,20 +14,44 @@
 #include <common/logger.h>
 
 /**
- * @brief Sleeps for the specified duration in microseconds, retrying on EINTR.
+ * @brief Sleeps until an absolute CLOCK_MONOTONIC deadline.
  *
- * @param microseconds Target sleep interval in microseconds.
+ * @param deadline Target monotonic timestamp.
  */
-static void sleep_us(uint64_t microseconds)
+static void sleep_until(const struct timespec *deadline)
 {
-    struct timespec ts = {
-        .tv_sec = (time_t)(microseconds / 1000000ULL),
-        .tv_nsec = (long)((microseconds % 1000000ULL) * 1000ULL)};
-
-    // Retry if interrupted by a signal so the full frame/beat interval elapses.
-    while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
+    int result;
+    do
     {
+        result = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME,
+                                 deadline, NULL);
+    } while (result == EINTR);
+
+    if (result != 0)
+    {
+        errno = result;
+        log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to wait for frame deadline");
     }
+}
+
+/**
+ * @brief Adds a microsecond interval to a monotonic timestamp.
+ *
+ * @param timestamp Base timestamp.
+ * @param microseconds Interval to add.
+ * @return Updated timestamp.
+ */
+static struct timespec add_microseconds(struct timespec timestamp,
+                                        uint64_t microseconds)
+{
+    timestamp.tv_sec += (time_t)(microseconds / 1000000ULL);
+    timestamp.tv_nsec += (long)((microseconds % 1000000ULL) * 1000ULL);
+    if (timestamp.tv_nsec >= 1000000000L)
+    {
+        timestamp.tv_sec++;
+        timestamp.tv_nsec -= 1000000000L;
+    }
+    return timestamp;
 }
 
 /**
@@ -88,9 +112,13 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
                                const GlobalAudioStats *stats,
                                const AudioFrameResult *results,
                                int num_results,
-                               uint64_t audio_bytes)
+                               uint64_t pcm_bytes,
+                               uint32_t sample_rate,
+                               uint16_t block_align,
+                               const struct timespec *start_time)
 {
-    if (!audio_cfg || !stats || audio_cfg->sample_rate <= 0.0 || audio_bytes == 0)
+    if (!audio_cfg || !stats || sample_rate == 0 ||
+        block_align == 0 || pcm_bytes == 0)
     {
         return;
     }
@@ -111,14 +139,14 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
         log_errno(LOG_LEVEL_WARN, "MatrixDisplay", "Failed to set matrix timing");
     }
 
-    // 3. Compute total PCM samples from audio payload size and format config.
-    size_t bytes_per_sample = ((size_t)audio_cfg->bits_per_sample / 8u) * (size_t)audio_cfg->channels;
-    uint64_t total_samples = (bytes_per_sample > 0) ? (audio_bytes / bytes_per_sample) : 0;
+    // 3. Compute the number of PCM sample frames from the WAV data chunk.
+    uint64_t total_samples = pcm_bytes / block_align;
 
-    // 4. Compute step duration from sample rate (~50 ms default) or BPM tempo.
-    uint64_t rate_hz = (uint64_t)audio_cfg->sample_rate;
-    uint64_t step_samples = (rate_hz / 20u > 0) ? (rate_hz / 20u) : 1u;
-    uint64_t step_us = (step_samples * 1000000ULL) / rate_hz;
+    // 4. Choose a target frame cadence from BPM, then fit it to the audio duration.
+    uint64_t duration_us =
+        (total_samples / sample_rate) * 1000000ULL +
+        ((total_samples % sample_rate) * 1000000ULL) / sample_rate;
+    uint64_t target_step_us = 50000ULL;
 
     if (stats->global_bpm > 1.0)
     {
@@ -127,11 +155,21 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
         uint64_t bpm_step_us = (uint64_t)(beat_us / 4.0);
         if (bpm_step_us > 0)
         {
-            step_us = bpm_step_us;
+            target_step_us = bpm_step_us;
         }
     }
 
-    size_t num_steps = (size_t)((total_samples + step_samples - 1u) / step_samples);
+    size_t num_steps = (size_t)((duration_us + target_step_us - 1u) /
+                                target_step_us);
+    if (num_steps == 0 && total_samples > 0)
+    {
+        num_steps = 1;
+    }
+    uint64_t step_us = (num_steps > 0) ? duration_us / num_steps : target_step_us;
+    if (step_us == 0 && num_steps > 0)
+    {
+        step_us = 1;
+    }
 
     // 5. Stream frame levels to the matrix while respecting pacing.
     uint8_t(*captured_frames)[AUDIO_MATRIX_COLS] = NULL;
@@ -146,11 +184,24 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
     }
 
     uint8_t levels[AUDIO_MATRIX_COLS] = {0};
+    struct timespec playback_start;
+    if (start_time)
+    {
+        playback_start = *start_time;
+    }
+    else if (clock_gettime(CLOCK_MONOTONIC, &playback_start) < 0)
+    {
+        log_errno(LOG_LEVEL_ERROR, "MatrixDisplay", "Failed to read monotonic clock");
+        playback_start = (struct timespec){0};
+    }
+    sleep_until(&playback_start);
+
     for (size_t s = 0; s < num_steps; s++)
     {
         if (results && num_results > 0)
         {
-            const AudioFrameResult *src = &results[s % (size_t)num_results];
+            size_t result_index = (s * (size_t)num_results) / num_steps;
+            const AudioFrameResult *src = &results[result_index];
             for (int c = 0; c < AUDIO_MATRIX_COLS; c++)
             {
                 int raw = src->led_heights[c % AUDIO_NUM_BANDS];
@@ -180,7 +231,9 @@ void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
 
         if (step_us > 0)
         {
-            sleep_us(step_us);
+            struct timespec frame_deadline =
+                add_microseconds(playback_start, (s + 1u) * step_us);
+            sleep_until(&frame_deadline);
         }
     }
 

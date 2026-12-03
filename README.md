@@ -135,6 +135,7 @@ make demo-matriz       # bin/demo_matriz, requiere la matriz conectada
 Durante la reproducción del servidor, los patrones aceptados por la matriz se
 guardan como PNG en `captures/`. Las capturas se numeran en páginas de hasta 256
 cuadros para facilitar su visualización. Las imágenes representan los niveles
-objetivo enviados al driver, no la atenuación física entre refrescos. El servidor
-requiere los headers de desarrollo de libpng (`libpng-dev`) para compilar esta
-funcionalidad.
+objetivo enviados al driver, no la atenuación física entre refrescos. El WAV
+recibido, ya descifrado, también se conserva en `captures/` y se reproduce en
+paralelo con la matriz. El servidor requiere los headers de desarrollo de libpng
+(`libpng-dev`) y ALSA (`libasound2-dev`).

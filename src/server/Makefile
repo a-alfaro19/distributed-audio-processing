@@ -6,10 +6,10 @@
 CC = mpicc
 
 # Compilation flags
-CFLAGS = -Wall -Wextra -std=gnu99 -I../../include -I../../include/server
+CFLAGS = -Wall -Wextra -std=gnu99 -pthread -I../../include -I../../include/server
 
 # Linker flags
-LDFLAGS = -lfftw3 -lm -lpng
+LDFLAGS = -lfftw3 -lm -lpng -lasound -pthread
 
 # Binary output target (placed in the root bin directory)
 TARGET = ../../bin/server
