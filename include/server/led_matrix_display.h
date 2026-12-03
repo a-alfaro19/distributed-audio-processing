@@ -21,10 +21,12 @@
  *
  * @param audio_cfg Pointer to the audio format configuration.
  * @param stats     Pointer to consolidated global audio classification and timing stats.
- * @param frames    Heights of every window of the whole audio, in time order.
+ * @param frames     Heights of every window of the whole audio, in time order.
+ * @param start_time Optional shared CLOCK_MONOTONIC start time.
  */
 void led_matrix_display_stream(const AudioFormatConfig *audio_cfg,
                                const GlobalAudioStats *stats,
-                               const AudioWindowFrames *frames);
+                               const AudioWindowFrames *frames,
+                               const struct timespec *start_time);
 
 #endif /* LED_MATRIX_DISPLAY_H */
